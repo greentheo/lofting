@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lofting — plan image to table of offsets</title>
+<link rel="stylesheet" href="css/app.css?v=2026-08-26.01.397457e3">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="mark"></span> Lofting</div>
+  <label class="btn primary">
+    Open plan image<input type="file" id="file-image" accept="image/*" hidden>
+  </label>
+  <div class="tools" id="tools" role="toolbar" aria-label="Tools">
+    <button class="tool" data-tool="pan"     title="Pan / select — V">✥ Pan</button>
+    <button class="tool" data-tool="trace"   title="Trace the active curve — T">✎ Trace</button>
+    <button class="tool" data-tool="station" title="Place a station at the cursor — S">┃ Station</button>
+    <button class="tool" data-tool="measure" title="Measure a distance — M">↔ Measure</button>
+  </div>
+  <div class="spacer"></div>
+  <button class="btn" id="btn-fit" title="Fit the sheet to the window — F">Fit</button>
+  <button class="btn" id="btn-new">New</button>
+  <button class="btn" id="btn-save">Save project</button>
+  <label class="btn">Load project<input type="file" id="file-project" accept=".json,application/json" hidden></label>
+</header>
+
+<main>
+  <section class="stage">
+    <canvas id="canvas"></canvas>
+    <div class="dropzone" id="dropzone">
+      <div>
+        <strong>Drop a lofting plan here</strong>
+        <p>A scan or photo of the lines plan — profile, half-breadth, or a whole sheet.<br>
+           Then calibrate a view, set the stations, and trace the curves.</p>
+      </div>
+    </div>
+    <div class="readout" id="readout"></div>
+    <div class="hint" id="hint"></div>
+  </section>
+
+  <aside class="panel">
+    <nav class="tabs" id="tabs">
+      <button data-tab="guide" class="on">Guide</button>
+      <button data-tab="setup">Setup</button>
+      <button data-tab="stations">Stations</button>
+      <button data-tab="curves">Curves</button>
+      <button data-tab="table">Table</button>
+      <button data-tab="sections">CAD</button>
+      <button data-tab="waste">Scale</button>
+    </nav>
+
+    <!-- ── Setup ─────────────────────────────────────────────────────── -->
+    <!-- ── Guide ─────────────────────────────────────────────────────── -->
+    <div class="tab" data-tab="guide">
+      <p class="note">What this plan still needs. It reads your actual project, so it is a
+        checklist rather than a manual — click any step to go there.</p>
+      <div id="guide-progress"></div>
+      <div id="guide-list"></div>
+      <h3>In one line</h3>
+      <p class="note">Trace <b>every line</b> in the half-breadth plan — sheer, chine and each
+        waterline — and <b>sheer, chine and keel/rabbet</b> in the profile. Use the preset names:
+        a curve in one view is paired to the other by its name, and a mismatch drops it silently.</p>
+    </div>
+
+    <div class="tab" data-tab="setup" hidden>
+      <div class="group">
+        <label class="field"><span>Project name</span>
+          <input type="text" id="in-name" placeholder="Untitled plan"></label>
+        <div class="note" id="image-info">No image loaded.</div>
+      </div>
+
+      <h3>Ink detection</h3>
+      <p class="note">Used to snap your clicks onto the line work. Turn the overlay on and adjust
+        until the lines you care about are covered and the paper is not.</p>
+      <div class="group">
+        <label class="field row"><span>Threshold</span>
+          <input type="range" id="in-threshold" min="40" max="240" value="160">
+          <output id="out-threshold">160</output></label>
+        <label class="check"><input type="checkbox" id="in-adaptive"> Uneven lighting (photo)</label>
+        <label class="check"><input type="checkbox" id="in-showmask"> Show detected ink</label>
+        <label class="check"><input type="checkbox" id="in-snap" checked> Snap clicks to ink</label>
+        <label class="field row"><span>Snap radius</span>
+          <input type="range" id="in-snapradius" min="2" max="30" value="8">
+          <output id="out-snapradius">8 px</output></label>
+      </div>
+
+      <h3>Views &amp; calibration</h3>
+      <p class="note">Calibration is what turns pixels into inches — and it deskews the scan at the
+        same time, since the baseline you click defines "level".</p>
+      <div id="view-list"></div>
+    </div>
+
+    <!-- ── Stations ──────────────────────────────────────────────────── -->
+    <div class="tab" data-tab="stations" hidden>
+      <h3>From the dimension chain</h3>
+      <p class="note">Type the bay spacings straight off the plan, aft to forward.
+        <code>x6</code> repeats a bay. Feet-inches-eighths, decimals and metric all work.</p>
+      <div class="group">
+        <label class="field"><span>Bay spacings</span>
+          <textarea id="in-chain" rows="3" placeholder="2-0-0, 1-8-0 x6, 1-7-0, 0-9-0"></textarea></label>
+        <div class="field row">
+          <label><span>First name</span><input type="text" id="in-stname" value="0" size="4"></label>
+          <label><span>Step</span><input type="number" id="in-ststep" value="1" step="1" size="3"></label>
+        </div>
+        <button class="btn" id="btn-genstations">Generate stations</button>
+        <div class="note" id="chain-info"></div>
+      </div>
+
+      <h3>Station list</h3>
+      <p class="note">One per line: <code>name, position</code> — position measured along the axis
+        from the calibration origin. Edit freely, or use the Station tool to click them off the sheet.</p>
+      <div class="group">
+        <textarea id="in-stations" rows="12" spellcheck="false"></textarea>
+        <button class="btn primary" id="btn-applystations">Apply station list</button>
+        <div class="note" id="stations-info"></div>
+      </div>
+    </div>
+
+    <!-- ── Curves ────────────────────────────────────────────────────── -->
+    <div class="tab" data-tab="curves" hidden>
+      <div class="group">
+        <label class="field"><span>Tracing in view</span>
+          <select id="in-activeview"></select></label>
+        <div class="note" id="curve-measure"></div>
+      </div>
+      <div class="group row">
+        <input type="text" id="in-preset" list="preset-names" placeholder="Curve name"
+               autocomplete="off" spellcheck="false">
+        <datalist id="preset-names"></datalist>
+        <button class="btn primary" id="btn-addcurve">Add curve</button>
+      </div>
+      <p class="note">Type any name your plan uses, or pick a suggestion. A curve is paired to
+        the other view <em>by name</em>, so use the same spelling in both.</p>
+      <div id="curve-list"></div>
+      <div id="curve-detail"></div>
+      <h3>Tracing</h3>
+      <ul class="note keys">
+        <li><b>Click</b> adds a point — inserted in the right place if you click mid-curve</li>
+        <li><b>Drag</b> a point to move it</li>
+        <li><b>Alt-click</b> or <b>right-click</b> a point deletes it</li>
+        <li><b>Refine to ink</b> ↧ rescues points that missed the line — most useful if you
+            traced with snapping off. It leaves points already on the ink alone</li>
+        <li><b>⌘Z / Ctrl-Z</b> undoes any curve edit</li>
+      </ul>
+    </div>
+
+    <!-- ── CAD / sections ────────────────────────────────────────────── -->
+    <div class="tab" data-tab="sections" hidden>
+      <p class="note">Sections are worked out by cross-referencing your two views — the same way
+        a draftsman derives the body plan. Each waterline you traced in the half-breadth view
+        contributes a point at its own height; the sheer, chine and keel contribute points from
+        both views at once.</p>
+      <canvas id="body-plan"></canvas>
+      <div class="note" id="bodyplan-info"></div>
+
+      <h3>Output</h3>
+      <div class="group">
+        <label class="check"><input type="checkbox" id="in-mirror"> Mirror to full sections</label>
+        <label class="field"><span>Plank thickness — offsets molds inboard</span>
+          <input type="text" id="in-plank" value="0-0-0"></label>
+        <label class="field"><span>DXF units</span>
+          <select id="in-dxfunits">
+            <option value="in">Inches</option>
+            <option value="mm">Millimetres</option>
+          </select></label>
+        <div class="note">Sections come out at the scale set on the Table tab.</div>
+      </div>
+
+      <h3>Planking</h3>
+      <p class="note">The hull is split at <em>every landing</em> — any curve named as a chine,
+        lap, land or knuckle — and each region between them is one plank. On a multi-chine
+        lapstrake hull the plan has already told you where the planks go, so nothing needs
+        choosing. Where it hasn't (a round-bilge hull, or a plywood side you want in two pieces)
+        the strake counts below divide a region further, by <em>girth</em> — arc length round the
+        section, which is what makes planks come out an even width.</p>
+      <div class="group">
+        <div class="field row">
+          <label><span>Bottom strakes</span><input type="number" id="in-bottomstrakes" min="1" max="24" value="1"></label>
+          <label><span>Side strakes</span><input type="number" id="in-sidestrakes" min="1" max="24" value="1"></label>
+        </div>
+        <div class="field row">
+          <label><span>Lap allowance</span><input type="text" id="in-lap" value="0-0-0"></label>
+          <label><span>Traced line is the</span>
+            <select id="in-lapedge">
+              <option value="upper">visible seam — lap goes on each plank's UPPER edge</option>
+              <option value="lower">land line — lap goes on each plank's LOWER edge</option>
+            </select></label>
+        </div>
+        <p class="note">The lap cannot be derived — it depends on what the line on your plan
+          means. Measured <em>along the hull</em>, added at every internal landing, on one edge
+          only: add it to both and you count each overlap twice. The sheer and the rabbet get
+          none, since there is no plank beyond them to lap with.</p>
+        <div class="field row">
+          <label><span>Sheet length</span><input type="text" id="in-sheetlen" value="8-0-0"></label>
+          <label><span>Sheet width</span><input type="text" id="in-sheetwid" value="4-0-0"></label>
+        </div>
+        <div class="field row">
+          <label><span>Backbone thickness</span><input type="text" id="in-backbone" value="0-0-6"></label>
+          <label><span>Strongback setup height</span><input type="text" id="in-setupheight" placeholder="auto"></label>
+        </div>
+        <label class="field"><span>Nesting</span>
+          <select id="in-rotations">
+            <option value="1">No rotation</option>
+            <option value="2">Allow the head-to-tail flip</option>
+            <option value="4" selected>Flip and quarter turns (recommended)</option>
+            <option value="8">Every 45°</option>
+            <option value="16">Every 22.5° (slowest)</option>
+          </select></label>
+        <div class="note" id="nest-info"></div>
+      </div>
+      <canvas id="panel-preview"></canvas>
+      <div class="note" id="planking-info"></div>
+
+      <h3>Parts</h3>
+      <p class="note">Pick what you want. Molds nest onto stock just like panels do.</p>
+      <div class="group row wrap">
+        <button class="btn tiny" data-select="all">All</button>
+        <button class="btn tiny" data-select="none">None</button>
+        <button class="btn tiny" data-select="molds">Molds only</button>
+        <button class="btn tiny" data-select="panels">Panels only</button>
+      </div>
+      <div id="parts-list"></div>
+      <div id="parts-preview"></div>
+
+      <h3>Assembly diagram</h3>
+      <p class="note">The panels shaded onto your own plan, so you can see what each piece is
+        and where it goes. Dashed lines mark where one panel hands over to the next. It goes
+        into both exports — as a picture in the files, and drawn as geometry in the PDF.</p>
+      <div class="group">
+        <canvas id="assembly-preview"></canvas>
+        <div class="note" id="assembly-info"></div>
+      </div>
+
+      <div id="section-warnings"></div>
+
+      <h3>Export</h3>
+      <p class="note">Two exports, and they are the <em>same package</em> in two formats: the
+        table of offsets, the strongback setup, the sections, the body plan, the backbone
+        profile, the assembly diagram, the full-size lofting sheets, the nested stock sheets
+        and every part on its own. Both list anything that appears in only one of them, and
+        why. Both use the parts you selected above.</p>
+      <div class="group">
+        <div class="field row">
+          <label><span>Paper</span><select id="in-paper"></select></label>
+          <label><span>Measuring grid</span>
+            <input type="text" id="in-loftgrid" value="0-6-0"></label>
+        </div>
+        <div class="note" id="pdf-info"></div>
+        <div class="row wrap">
+          <button class="btn primary" id="btn-pdf">Export PDF — the whole package, to read</button>
+          <button class="btn primary" id="btn-cad">Export all files (.zip) — the same, for CAD/CAM</button>
+        </div>
+      </div>
+      <div class="note" id="cad-info"></div>
+    </div>
+
+    <!-- ── Table ─────────────────────────────────────────────────────── -->
+    <div class="tab" data-tab="table" hidden>
+      <div class="group">
+        <label class="field"><span>Units</span><select id="in-unitmode"></select></label>
+        <label class="field"><span>Scale factor</span>
+          <input type="text" id="in-scale" value="1"></label>
+        <label class="field"><span>…or scale to an overall length</span>
+          <input type="text" id="in-target" placeholder="e.g. 16' or 4877mm"></label>
+        <label class="field"><span>Reach past a traced end</span>
+          <input type="text" id="in-extrap" value="0-0-4"></label>
+        <div class="note">A trace rarely stops exactly on the end stations. Within this
+          distance the curve's own end slope is carried out to the station; those cells are
+          marked <code>~</code> and flagged in the export.</div>
+        <div class="note" id="scale-info"></div>
+      </div>
+      <div class="group row">
+        <button class="btn" id="btn-copy">Copy CSV</button>
+        <button class="btn" id="btn-csv">Export CSV</button>
+        <button class="btn" id="btn-json">Export JSON</button>
+      </div>
+      <div id="warnings"></div>
+      <div class="tablewrap" id="table-out"></div>
+    </div>
+
+    <!-- ── Scale ─────────────────────────────────────────────────────── -->
+    <div class="tab" data-tab="waste" hidden>
+      <h3>Scale against waste</h3>
+      <p class="note">Scaling a hull does not scale its waste. The stock stays 4&nbsp;×&nbsp;8
+        whatever you do, so as the boat grows each panel walks across the sheet until it no
+        longer fits — then splits, and the offcut it leaves is dead. The result is a
+        <em>sawtooth</em>, not a slope, and it cannot be reasoned out from the drawing: the whole
+        boat has to be nested at every scale and counted.</p>
+      <p class="note">Two things about the <em>boat</em> change too, and neither is
+        proportional. Displacement goes as the <strong>cube</strong> — at ×0.8 a two-person
+        boat becomes a solo one. And panel thickness wants <strong>k<sup>1.5</sup></strong>,
+        not k, so scaling a hull geometrically under-builds it. Both are in the table.</p>
+      <div class="group">
+        <div class="field row">
+          <label><span>From</span><input type="number" id="in-sweep-from" min="0.1" max="4"
+            step="0.05" value="0.8"></label>
+          <label><span>To</span><input type="number" id="in-sweep-to" min="0.1" max="4"
+            step="0.05" value="1.3"></label>
+          <label><span>Step</span><input type="number" id="in-sweep-step" min="0.005" max="0.5"
+            step="0.005" value="0.025"></label>
+        </div>
+        <div class="note" id="sweep-info">Every scale is a full nest of the whole boat, so a wide
+          sweep takes a moment.</div>
+        <button class="btn primary" id="btn-sweep">Measure</button>
+      </div>
+
+      <canvas id="sweep-chart"></canvas>
+      <div class="note" id="sweep-best"></div>
+      <div class="tablewrap" id="sweep-out"></div>
+      <div class="note" id="sweep-caveat"></div>
+    </div>
+  </aside>
+</main>
+
+<script type="importmap">
+{
+  "imports": {
+    "./js/app.js": "./js/app.js?v=2026-08-26.01.397457e3",
+    "./js/assembly.js": "./js/assembly.js?v=2026-08-26.01.397457e3",
+    "./js/backbone.js": "./js/backbone.js?v=2026-08-26.01.397457e3",
+    "./js/cadexport.js": "./js/cadexport.js?v=2026-08-26.01.397457e3",
+    "./js/dxf.js": "./js/dxf.js?v=2026-08-26.01.397457e3",
+    "./js/geom.js": "./js/geom.js?v=2026-08-26.01.397457e3",
+    "./js/guide.js": "./js/guide.js?v=2026-08-26.01.397457e3",
+    "./js/imaging.js": "./js/imaging.js?v=2026-08-26.01.397457e3",
+    "./js/labels.js": "./js/labels.js?v=2026-08-26.01.397457e3",
+    "./js/loftsheet.js": "./js/loftsheet.js?v=2026-08-26.01.397457e3",
+    "./js/model.js": "./js/model.js?v=2026-08-26.01.397457e3",
+    "./js/nesting.js": "./js/nesting.js?v=2026-08-26.01.397457e3",
+    "./js/offsets.js": "./js/offsets.js?v=2026-08-26.01.397457e3",
+    "./js/packages.js": "./js/packages.js?v=2026-08-26.01.397457e3",
+    "./js/pdf.js": "./js/pdf.js?v=2026-08-26.01.397457e3",
+    "./js/planking.js": "./js/planking.js?v=2026-08-26.01.397457e3",
+    "./js/scalesweep.js": "./js/scalesweep.js?v=2026-08-26.01.397457e3",
+    "./js/sections.js": "./js/sections.js?v=2026-08-26.01.397457e3",
+    "./js/setup.js": "./js/setup.js?v=2026-08-26.01.397457e3",
+    "./js/transom.js": "./js/transom.js?v=2026-08-26.01.397457e3",
+    "./js/units.js": "./js/units.js?v=2026-08-26.01.397457e3",
+    "./js/view.js": "./js/view.js?v=2026-08-26.01.397457e3"
+  }
+}
+</script>
+<script type="module" src="js/app.js?v=2026-08-26.01.397457e3"></script>
+</body>
+</html>

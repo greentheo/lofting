@@ -1,0 +1,2273 @@
+// UI wiring: tools, calibration flow, station editing, tracing, table, persistence.
+
+import { Project, Curve, VIEW_TYPES, CURVE_PRESETS } from './model.js';
+import { Viewport, render, hitTestHandles } from './view.js';
+import { loadImageFile, loadImageUrl, buildInkMask, snapToInk, refinePerpendicular, fitAxisToInk, onInk, maskToCanvas } from './imaging.js';
+import { parseLength, formatLength, parseSpacingChain, UNIT_MODES } from './units.js';
+import { buildTable, cellText, drawingSpan, toCSV, toJSONExport, download } from './offsets.js';
+import { buildGuide } from './guide.js';
+import { waterlineHeight, looksLikeWrongView, findCoincident, curvePlane, isLanding,
+         centrelineDrift } from './sections.js';
+import { prepareSections, collectParts, partInstances } from './cadexport.js';
+import { buildFullBundle, buildBookPdf, buildPackage, packageManifest, PAPER } from './packages.js';
+import { buildPlanking } from './planking.js';
+import { nestPartsShape } from './nesting.js';
+import { drawAssembly } from './assembly.js';
+import { sweepScales, frontier, scaleSteps, hullLength } from './scalesweep.js';
+import { downloadBlob } from './dxf.js';
+import { norm, sub, dist, add, mul, dot, controlTangents } from './geom.js';
+
+// Bumped when the app changes. Shown on the Guide tab: browsers cache ES modules
+// aggressively, and "did that fix reach you?" is otherwise unanswerable.
+export const BUILD = '2026-08-26.01';
+
+const $ = (sel) => document.querySelector(sel);
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (v != null && v !== false) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null) n.append(k);
+  return n;
+};
+
+const canvas = $('#canvas');
+const ctx = canvas.getContext('2d');
+
+const S = {
+  project: new Project(),
+  image: null,
+  mask: null,
+  maskCanvas: null,
+  viewport: new Viewport(canvas),
+  canvas,
+  tool: 'pan',
+  activeViewId: null,
+  activeCurveId: null,
+  showMask: false,
+  showStations: true,
+  hover: null,
+  drag: null,
+  cursor: null,
+  snapPreview: null,
+  pendingCalib: null,     // {viewId, field} — next click sets this reference
+  measure: null,          // {from, to}
+  stationFit: null,       // two-click flow that solves the scale from the stations
+  needsFit: false,        // an image is waiting for the canvas to get a size
+};
+S.activeViewId = S.project.views[0].id;
+
+const AUTOSAVE_KEY = 'lofting.project.v1';
+const draw = () => render(ctx, S);
+
+// ─── image ────────────────────────────────────────────────────────────────
+async function useImage({ img, dataUrl }, name) {
+  S.image = img;
+  S.project.imageDataUrl = dataUrl;
+  S.project.imageName = name || S.project.imageName;
+  rebuildMask();
+  S.needsFit = true;
+  tryFit();
+  $('#dropzone').classList.add('hide');
+  $('#image-info').textContent = `${S.project.imageName || 'image'} — ${img.naturalWidth} × ${img.naturalHeight} px`;
+  refreshAll();
+  scheduleSave();
+}
+
+/**
+ * Fit the sheet to the window, once the canvas actually has a size.
+ *
+ * An image can finish loading before layout has given the canvas any width -
+ * dropping a file on a page that has only just opened does it. Fitting against
+ * a zero-width canvas silently does nothing, leaving a big scan sitting at 100%
+ * zoom showing an empty corner of the paper. So the fit is deferred until the
+ * ResizeObserver reports a real size.
+ */
+function tryFit() {
+  if (!S.image) return false;
+  const r = canvas.getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  S.viewport.fit(S.image.naturalWidth, S.image.naturalHeight);
+  S.needsFit = false;
+  draw();
+  return true;
+}
+
+function rebuildMask() {
+  if (!S.image) return;
+  S.mask = buildInkMask(S.image, S.project.mask);
+  S.maskCanvas = S.showMask ? maskToCanvas(S.mask) : null;
+  draw();
+}
+
+$('#file-image').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try { await useImage(await loadImageFile(f), f.name); }
+  catch (err) { alert(err.message); }
+  e.target.value = '';
+});
+
+const stage = $('.stage');
+['dragenter', 'dragover'].forEach((ev) => stage.addEventListener(ev, (e) => {
+  e.preventDefault(); stage.classList.add('dragover');
+}));
+['dragleave', 'drop'].forEach((ev) => stage.addEventListener(ev, (e) => {
+  e.preventDefault(); stage.classList.remove('dragover');
+}));
+stage.addEventListener('drop', async (e) => {
+  const f = e.dataTransfer.files[0];
+  if (!f) return;
+  if (f.name.endsWith('.json')) return loadProjectFile(f);
+  try { await useImage(await loadImageFile(f), f.name); }
+  catch (err) { alert(err.message); }
+});
+
+// ─── tools ────────────────────────────────────────────────────────────────
+function setTool(t) {
+  S.tool = t;
+  S.pendingCalib = null;
+  if (t !== 'measure') S.measure = null;
+  document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+  canvas.classList.toggle('tracing', t === 'trace' || t === 'station' || t === 'measure');
+  updateHint(); draw();
+}
+$('#tools').addEventListener('click', (e) => {
+  const b = e.target.closest('.tool');
+  if (b) setTool(b.dataset.tool);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  const k = e.key.toLowerCase();
+  if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); undo(); return; }
+  if (e.metaKey || e.ctrlKey) return;
+  if (k === 'v') setTool('pan');
+  else if (k === 't') setTool('trace');
+  else if (k === 's') setTool('station');
+  else if (k === 'm') setTool('measure');
+  else if (k === 'f' && S.image) tryFit();
+  else if (e.key === 'Escape') { S.pendingCalib = null; S.stationFit = null; S.measure = null; updateHint(); draw(); }
+});
+
+// ─── pointer handling ─────────────────────────────────────────────────────
+const localPt = (e) => {
+  const r = canvas.getBoundingClientRect();
+  return [e.clientX - r.left, e.clientY - r.top];
+};
+
+/** Apply ink snapping to an image-space point, if it's enabled and lands near ink. */
+function maybeSnap(imgPt) {
+  if (!S.project.snap.enabled || !S.mask) return imgPt;
+  const s = snapToInk(S.mask, imgPt[0], imgPt[1], S.project.snap.radius);
+  return s || imgPt;
+}
+
+canvas.addEventListener('contextmenu', (e) => {
+  const hit = hitTestHandles(S.project, S.activeViewId, S.viewport, localPt(e));
+  if (hit) { e.preventDefault(); deletePoint(hit); }
+});
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (!S.image) return;
+  canvas.setPointerCapture(e.pointerId);
+  const sp = localPt(e);
+  const ip = S.viewport.toImage(sp);
+
+  // A pending calibration pick consumes the click whatever the tool is.
+  if (S.pendingCalib) { commitCalibPick(maybeSnap(ip)); return; }
+
+  if (e.button === 1 || e.shiftKey) { S.drag = { kind: 'pan', last: sp }; return; }
+
+  if (S.tool === 'measure') {
+    if (!S.measure || S.measure.to) S.measure = { from: maybeSnap(ip), to: null };
+    else S.measure.to = maybeSnap(ip);
+    updateHint(); draw(); return;
+  }
+
+  if (S.tool === 'station') { addStationAt(ip); return; }
+
+  // While tracing, only the active curve's own handles are grabbable.
+  const restrict = S.tool === 'trace' ? S.activeCurveId : null;
+  const hit = hitTestHandles(S.project, S.activeViewId, S.viewport, sp, 9, restrict);
+  if (hit && (e.altKey || e.metaKey)) { deletePoint(hit); return; }
+  if (hit) {
+    S.activeCurveId = hit.curveId;
+    pushUndo('moving a point');
+    S.drag = { kind: 'point', ...hit, moved: false };
+    renderCurveList(); draw(); return;
+  }
+
+  if (S.tool === 'trace') { addPoint(maybeSnap(ip)); return; }
+  S.drag = { kind: 'pan', last: sp };
+  canvas.classList.add('panning');
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const sp = localPt(e);
+  S.cursor = sp;
+  const ip = S.viewport.toImage(sp);
+
+  if (S.drag?.kind === 'pan') {
+    S.viewport.panBy(sp[0] - S.drag.last[0], sp[1] - S.drag.last[1]);
+    S.drag.last = sp;
+  } else if (S.drag?.kind === 'point') {
+    const c = S.project.curves.find((x) => x.id === S.drag.curveId);
+    if (c) { c.points[S.drag.index] = maybeSnap(ip); S.drag.moved = true; scheduleSave(); refreshTable(); }
+  } else {
+    S.hover = S.image
+      ? hitTestHandles(S.project, S.activeViewId, S.viewport, sp, 9, S.tool === 'trace' ? S.activeCurveId : null)
+      : null;
+    S.snapPreview = (S.tool === 'trace' && S.project.snap.enabled && S.mask && !S.hover)
+      ? snapToInk(S.mask, ip[0], ip[1], S.project.snap.radius) : null;
+  }
+  updateReadout(ip);
+  draw();
+});
+
+['pointerup', 'pointercancel'].forEach((ev) => canvas.addEventListener(ev, () => {
+  if (S.drag?.kind === 'point') {
+    if (!S.drag.moved) undoStack.pop();   // a click that selected but moved nothing
+    renderCurveList();
+  }
+  S.drag = null;
+  canvas.classList.remove('panning');
+}));
+
+canvas.addEventListener('wheel', (e) => {
+  if (!S.image) return;
+  e.preventDefault();
+  S.viewport.zoomAt(localPt(e), Math.pow(1.0015, -e.deltaY));
+  draw();
+}, { passive: false });
+
+canvas.addEventListener('pointerleave', () => { S.cursor = null; S.snapPreview = null; draw(); });
+
+// ─── undo ─────────────────────────────────────────────────────────────────
+// Tracing is a lot of small clicks and the occasional misplaced one, so every
+// edit to the curves is reversible. Snapshotting the curve list is cheap - a
+// few hundred points of JSON - and far simpler to reason about than diffs.
+const undoStack = [];
+const UNDO_LIMIT = 60;
+
+function pushUndo(label) {
+  undoStack.push({
+    label,
+    curves: JSON.stringify(S.project.curves.map((c) => c.toJSON())),
+    activeCurveId: S.activeCurveId,
+  });
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+}
+
+function undo() {
+  const u = undoStack.pop();
+  if (!u) { flashHint('Nothing to undo.'); return; }
+  S.project.curves = JSON.parse(u.curves).map((c) => new Curve(c));
+  S.activeCurveId = u.activeCurveId;
+  S.hover = null; S.drag = null;
+  flashHint(`Undid ${u.label}.`);
+  renderCurveList(); refreshTable(); scheduleSave(); draw();
+}
+
+// ─── calibration ──────────────────────────────────────────────────────────
+function commitCalibPick(imgPt) {
+  const { viewId, field } = S.pendingCalib;
+  if (field === '__fit') { commitStationFit(imgPt); return; }
+  const cal = S.project.view(viewId).calibration;
+
+  // Not a reference point: a line that should READ ZERO. Whatever it measures
+  // now is how far the clicked axis sits from the datum you actually want, so
+  // that difference becomes the offset — no arithmetic on the user's part.
+  if (field === '__datum') {
+    const view = S.project.view(viewId);
+    const was = cal.toReal(imgPt)[1];
+    cal.datum += was;
+    S.pendingCalib = null;
+    flashHint(was === 0 ? 'That line already reads zero.'
+      : `Datum moved ${formatLength(Math.abs(was), S.project.output.unitMode)} `
+        + `${was > 0 ? 'up' : 'down'} — that line is now ${view.measureLabel.toLowerCase()} zero.`);
+    renderViewList(); refreshTable(); refreshSections(); scheduleSave(); updateHint(); draw();
+    return;
+  }
+  cal[field] = imgPt;
+  if (field === 'origin' || field === 'xRef') refineAxis(cal);
+  S.pendingCalib = null;
+  renderViewList(); refreshTable(); scheduleSave(); updateHint(); draw();
+}
+
+/**
+ * Pull the two axis points onto the drawn baseline/centreline.
+ *
+ * This matters more than anything else in the app: the axis is a long lever, so
+ * a couple of pixels of slop at each end tilts every measurement downstream.
+ * Two clicks 3px out over a 1200px baseline is a quarter of an inch of error at
+ * the far end of a fourteen-foot hull, applied to every number in the table.
+ * fitAxisToInk re-fits the line to the ink itself, so the clicks only have to
+ * be close enough to identify which line you meant.
+ */
+function refineAxis(cal) {
+  if (!S.mask || !S.project.snap.enabled || !cal.origin || !cal.xRef) return;
+  const fit = fitAxisToInk(S.mask, cal.origin, cal.xRef, Math.max(4, S.project.snap.radius));
+  if (fit) { cal.origin = fit.origin; cal.xRef = fit.xRef; }
+}
+
+/**
+ * Set the scale from two drawn station lines.
+ *
+ * Station lines that drift progressively along the sheet mean the scale is a
+ * little wrong: the origin is right, so the error grows with distance. Typing a
+ * better distance is guesswork. Clicking the two station lines the app is
+ * already trying to hit is not - it solves for the scale that puts them exactly
+ * where the draftsman drew them.
+ *
+ * The axis DIRECTION and its perpendicular placement are kept: those came from
+ * fitting the baseline to the ink and are more accurate than two clicks. Only
+ * the scale, and the origin's position along the axis, are changed.
+ */
+function startStationFit(view) {
+  const sts = S.project.stations;
+  if (sts.length < 2) { flashHint('Set the stations first — this fits the scale to them.'); return; }
+  if (!view.calibration.origin || !view.calibration.xRef) {
+    flashHint('Place the two calibration points first, then fit the scale to the stations.');
+    return;
+  }
+  S.activeViewId = view.id;
+  S.stationFit = { viewId: view.id, first: null, from: sts[0], to: sts[sts.length - 1] };
+  S.pendingCalib = { viewId: view.id, field: '__fit' };
+  refreshAll(); updateHint(); draw();
+}
+
+function commitStationFit(imgPt) {
+  const f = S.stationFit;
+  const cal = S.project.view(f.viewId).calibration;
+  if (!f.first) {
+    f.first = imgPt;
+    S.pendingCalib = { viewId: f.viewId, field: '__fit' };
+    updateHint(); draw();
+    return;
+  }
+
+  const A = f.first, B = imgPt;
+  const u = cal.u;                                   // keep the fitted direction
+  const dxReal = f.to.x - f.from.x;
+  const alongPx = dot(sub(B, A), u);
+  if (!dxReal || Math.abs(alongPx) < 8) {
+    S.stationFit = null; S.pendingCalib = null;
+    flashHint('Those two clicks are too close together to set a scale.');
+    updateHint(); draw();
+    return;
+  }
+  const pxPerIn = Math.abs(alongPx / dxReal);
+
+  // Slide the origin along the axis so station `from` lands on the first click,
+  // leaving its perpendicular position - the baseline fit - untouched.
+  const shift = dot(sub(A, cal.origin), u) - f.from.x * pxPerIn;
+  const origin = add(cal.origin, mul(u, shift));
+  cal.origin = origin;
+  cal.xRef = add(origin, mul(u, dxReal * pxPerIn));
+  cal.xRefDist = dxReal;
+
+  S.stationFit = null;
+  S.pendingCalib = null;
+  flashHint(`Scale set from stations ${f.from.name} to ${f.to.name}: `
+    + `${pxPerIn.toFixed(3)} px/in. The station lines should now sit on the drawn ones.`);
+  renderViewList(); refreshTable(); refreshSections(); scheduleSave(); updateHint(); draw();
+}
+
+function renderViewList() {
+  const host = $('#view-list');
+  host.textContent = '';
+  for (const view of S.project.views) {
+    const cal = view.calibration;
+    const active = view.id === S.activeViewId;
+    const ready = cal.ready;
+    // Two clicked points give a direction but no scale. Distinguishing "nothing
+    // set" from "distance still missing" matters: with all three set buttons
+    // ticked, a bare "not calibrated" gives no clue which piece is absent.
+    const needsDistance = !!(cal.origin && cal.xRef && !Number.isFinite(cal.xRefDist));
+    const badge = ready ? { cls: 'ok', text: 'calibrated' }
+      : needsDistance ? { cls: 'warn', text: 'needs a distance' }
+      : { cls: 'warn', text: 'not calibrated' };
+
+    const card = el('div', { class: `card${active ? ' on' : ''}`, onclick: (e) => {
+      if (e.target.closest('button, input')) return;
+      S.activeViewId = view.id; refreshAll();
+    } });
+
+    card.append(el('div', { class: 'card-head' },
+      el('b', { text: view.name }),
+      el('span', { class: `badge ${badge.cls}`, text: badge.text }),
+    ));
+    card.append(el('div', { class: 'note', text: `${view.axisLabel} → ${view.measureLabel}` }));
+    if (needsDistance) {
+      card.append(el('div', { class: 'callout', text:
+        `Both points are placed. Now type how far apart they are, measured along the `
+        + `${view.axisLabel.toLowerCase()} — read it off the plan.` }));
+    }
+
+    const spec = VIEW_TYPES[view.type];
+    card.append(el('div', { class: 'note', text: `Click the ${spec.axis.toUpperCase()}: ${spec.find}.` }));
+
+    const steps = el('div', { class: 'steps' });
+    steps.append(calibStep(view, 'origin', null, `1. One point on the ${spec.axis.toLowerCase()}`));
+    steps.append(calibStep(view, 'xRef', 'xRefDist', `2. A second point along the ${spec.axis.toLowerCase()}, and how far apart they are`));
+    steps.append(calibStep(view, 'yRef', 'yRefDist',
+      `3. Optional — a point whose ${spec.measure.toLowerCase()} you know. This corrects a scan `
+      + `stretched more one way than the other; it does NOT move the datum.`));
+    card.append(steps);
+
+    card.append(el('label', { class: 'check' },
+      el('input', { type: 'checkbox', checked: cal.flipY, onchange: (e) => {
+        cal.flipY = e.target.checked; refreshTable(); scheduleSave(); draw();
+      } }),
+      document.createTextNode(view.type === 'halfbreadth'
+        ? 'Half-breadths drawn below the centreline'
+        : 'Heights drawn below the baseline'),
+    ));
+    // The complaint goes ABOVE the control that fixes it, so "set the datum
+    // offset below" points at something the eye then lands on.
+    if (ready) {
+      const bad = view.type === 'halfbreadth' ? centrelineDrift(S.project) : null;
+      if (bad) {
+        card.append(el('div', { class: 'callout', text:
+          `The curves here stop ${formatLength(bad.drift, S.project.output.unitMode)} short of `
+          + `this line at the bow instead of running into it `
+          + `(${bad.ends.map((e) => `${e.name} ${e.y.toFixed(2)}"`).join(', ')}). `
+          + `A hull closes at a stem, so this is the wrong line — set the datum offset below to `
+          + `${formatLength(bad.drift, S.project.output.unitMode)}, or re-click the axis on the `
+          + `true centreline.` }));
+      }
+    }
+    if (ready) card.append(datumStep(view));
+
+    // Every view on one sheet is drawn to one scale, so a view that has its two
+    // axis points placed does not actually need its own known dimension - the
+    // pixels-per-inch can be borrowed from a view that is already calibrated.
+    // Offered rather than automatic, because it is only true when both views
+    // came off the same sheet at the same scale.
+    const donor = S.project.views.find((o) => o.id !== view.id && o.calibration.ready);
+    if (donor && cal.origin && cal.xRef) {
+      const implied = dist(cal.xRef, cal.origin) / donor.calibration.sx;
+      card.append(el('button', {
+        class: 'btn tiny',
+        text: `Borrow the scale from ${donor.name} (${formatLength(implied, 'fie')})`,
+        title: `Assumes both views are drawn at the same scale on the same sheet, `
+             + `which is normal for a lines plan. Sets the distance to ${formatLength(implied, 'fie')}.`,
+        onclick: () => {
+          cal.xRefDist = implied;
+          flashHint(`Scale borrowed from ${donor.name} — the two points are ${formatLength(implied, 'fie')} apart. `
+            + `Check the station lines land on the drawn ones.`);
+          renderViewList(); refreshTable(); scheduleSave(); draw();
+        },
+      }));
+    }
+
+    if (ready) {
+      const other = S.project.views.find((o) => o.id !== view.id && o.calibration.ready);
+      const drift = other ? Math.abs(cal.sx - other.calibration.sx) / other.calibration.sx * 100 : null;
+      card.append(el('div', { class: 'note', text:
+        `${cal.sx.toFixed(3)} px/in along · ${cal.sy.toFixed(3)} px/in across · sheet ${cal.rotationDeg.toFixed(2)}° off level` }));
+      const measured = view.type === 'halfbreadth' ? 'half-breadths' : 'heights';
+      card.append(el('div', { class: 'note', text:
+        `Stations increase ${axisSense(cal.u)} · ${measured} measured ${axisSense(cal.n)} the page` }));
+      // Two views off one sheet should agree closely. A real gap means one of
+      // the distances was mistyped, and every offset from it will be wrong.
+      if (drift != null && drift > 1) {
+        card.append(el('div', { class: 'callout', text:
+          `This view's scale differs from ${other.name} by ${drift.toFixed(1)}%. `
+          + `If both came off the same sheet they should match — check the distances you typed.` }));
+      }
+    }
+    card.append(el('div', { class: 'group row wrap' },
+      el('button', {
+        class: 'btn tiny', text: 'Fit scale to stations\u2026',
+        title: 'Click two drawn station lines and the scale is solved so they land exactly there. '
+             + 'Use this when the station overlay drifts further off the further right you look.',
+        onclick: () => startStationFit(view),
+      }),
+      el('button', { class: 'btn tiny danger', text: 'Clear calibration', onclick: () => {
+        Object.assign(cal, { origin: null, xRef: null, xRefDist: null, yRef: null, yRefDist: null });
+        renderViewList(); refreshTable(); scheduleSave(); draw();
+      } })));
+    host.append(card);
+  }
+}
+
+/**
+ * Which way a direction points on screen, in words.
+ *
+ * Worth spelling out because the measuring direction is derived: it is the
+ * axis rotated a quarter turn, so calibrating right-to-left instead of
+ * left-to-right silently flips it and every height comes out negative. Saying
+ * "heights measured ↓ down the page" makes that visible before you trace,
+ * instead of after.
+ */
+function axisSense(v) {
+  if (Math.abs(v[0]) >= Math.abs(v[1])) return v[0] > 0 ? '\u2192 right' : '\u2190 left';
+  return v[1] > 0 ? '\u2193 down' : '\u2191 up';
+}
+
+/**
+ * Move the datum without re-clicking the axis.
+ *
+ * A lines plan stacks its views down one sheet, and the handiest long horizontal
+ * line to click is often not the baseline — it might be the bottom of the
+ * drawing below, feet away. The axis DIRECTION is right either way, since those
+ * lines are parallel; only its position is wrong, so a constant offset fixes it
+ * exactly and there is no need to re-do the careful part.
+ *
+ * Set by clicking the line that should read zero rather than by typing a
+ * number, because the number is the thing nobody knows.
+ */
+function datumStep(view) {
+  const cal = view.calibration;
+  const unit = S.project.output.unitMode;
+  const row = el('div', { class: 'step' },
+    el('button', {
+      class: 'btn tiny',
+      text: 'set…',
+      title: `Click the line that should read ${view.measureLabel.toLowerCase()} zero`,
+      onclick: () => {
+        S.activeViewId = view.id;
+        S.pendingCalib = { viewId: view.id, field: '__datum' };
+        updateHint(); renderViewList(); draw();
+      },
+    }),
+    el('span', { class: 'lbl', text: 'Datum offset' }),
+    el('input', {
+      type: 'text',
+      placeholder: '0',
+      value: cal.datum ? formatLength(cal.datum, unit) : '',
+      onchange: (e) => {
+        const t = e.target.value.trim();
+        const v = t ? parseLength(t) : 0;
+        cal.datum = Number.isFinite(v) ? v : 0;
+        renderViewList(); refreshTable(); refreshSections(); scheduleSave(); draw();
+      },
+    }));
+  const note = el('div', { class: 'note', text: cal.datum
+    ? `Everything reads ${formatLength(Math.abs(cal.datum), unit)} `
+      + `${cal.datum > 0 ? 'lower' : 'higher'} than the axis you clicked.`
+    : `4. Only if the line you clicked is not the datum. ${VIEW_TYPES[view.type].check} `
+      + `Shapes are unaffected either way — every value shifts together — so nothing looks `
+      + `wrong until it matters.` });
+  return el('div', {}, row, note);
+}
+
+function calibStep(view, ptField, distField, label) {
+  const cal = view.calibration;
+  const set = !!cal[ptField];
+  const row = el('div', { class: 'step' },
+    el('button', {
+      class: `btn tiny${set ? '' : ' primary'}`,
+      text: set ? '✓ set' : 'set…',
+      title: label,
+      onclick: () => {
+        S.activeViewId = view.id;
+        S.pendingCalib = { viewId: view.id, field: ptField };
+        updateHint(); renderViewList(); draw();
+      },
+    }),
+    el('span', { class: 'lbl', text: { origin: 'Origin', xRef: 'Along axis', yRef: 'Across (opt.)' }[ptField] }),
+  );
+  if (distField) {
+    const required = distField === 'xRefDist';
+    const missing = required && !!cal[ptField] && !Number.isFinite(cal[distField]);
+    row.append(el('input', {
+      type: 'text',
+      class: missing ? 'needs' : null,
+      placeholder: required ? 'distance apart, e.g. 14-4-0' : 'optional — height of that point',
+      value: cal[distField] != null ? formatLength(cal[distField], 'fie') : '',
+      onchange: (e) => {
+        const v = parseLength(e.target.value);
+        cal[distField] = Number.isFinite(v) ? v : null;
+        if (!Number.isFinite(v) && e.target.value.trim()) e.target.setAttribute('title', 'Could not read that length');
+        renderViewList(); refreshTable(); scheduleSave(); draw();
+      },
+    }));
+  }
+  return row;
+}
+
+// ─── stations ─────────────────────────────────────────────────────────────
+function addStationAt(imgPt) {
+  const cal = S.project.view(S.activeViewId).calibration;
+  if (!cal.ready) { flashHint('Calibrate this view before placing stations.'); return; }
+  const x = cal.toReal(maybeSnap(imgPt))[0];
+  const names = S.project.stations.map((s) => Number(s.name)).filter(Number.isFinite);
+  const name = names.length ? String(Math.max(...names) + 1) : String(S.project.stations.length);
+  S.project.setStations([...S.project.stations, { name, x }]);
+  syncStationText(); refreshTable(); scheduleSave(); draw();
+}
+
+function syncStationText() {
+  $('#in-stations').value = S.project.stations
+    .map((s) => `${s.name}, ${formatLength(s.x, 'fie')}`).join('\n');
+  $('#stations-info').textContent = S.project.stations.length
+    ? `${S.project.stations.length} stations, spanning ${formatLength(drawingSpan(S.project), 'fie')} (${drawingSpan(S.project).toFixed(2)}″)`
+    : 'No stations yet.';
+}
+
+$('#btn-genstations').addEventListener('click', () => {
+  const chain = $('#in-chain').value;
+  const { positions, errors } = parseSpacingChain(chain);
+  if (errors.length) { $('#chain-info').textContent = errors.join(' '); return; }
+  if (positions.length < 2) { $('#chain-info').textContent = 'Enter at least one bay spacing.'; return; }
+  const start = $('#in-stname').value.trim();
+  const step = Number($('#in-ststep').value) || 1;
+  const startNum = Number(start);
+  const names = positions.map((_, i) => Number.isFinite(startNum) ? String(startNum + i * step) : `${start}${i}`);
+  S.project.spacingChain = chain;
+  S.project.setStations(positions.map((x, i) => ({ name: names[i], x })));
+  $('#chain-info').textContent =
+    `${positions.length} stations over ${formatLength(positions[positions.length - 1], 'fie')}.`;
+  syncStationText(); refreshTable(); scheduleSave(); draw();
+});
+
+$('#btn-applystations').addEventListener('click', () => {
+  const bad = [];
+  const list = $('#in-stations').value.split(/\n+/).map((raw) => {
+    const line = raw.trim();
+    if (!line) return null;
+    const i = line.lastIndexOf(',');
+    const name = i >= 0 ? line.slice(0, i).trim() : line;
+    const x = parseLength(i >= 0 ? line.slice(i + 1) : line);
+    if (!Number.isFinite(x)) { bad.push(line); return null; }
+    return { name, x };
+  }).filter(Boolean);
+  S.project.setStations(list);
+  syncStationText(); refreshTable(); scheduleSave(); draw();
+  if (bad.length) $('#stations-info').textContent += ` — could not read: ${bad.join('; ')}`;
+});
+
+// ─── curves ───────────────────────────────────────────────────────────────
+function activeCurve() { return S.project.curves.find((c) => c.id === S.activeCurveId) || null; }
+
+function addPoint(imgPt) {
+  let c = activeCurve();
+  if (!c || c.viewId !== S.activeViewId) {
+    c = S.project.curves.find((x) => x.viewId === S.activeViewId) || null;
+    if (!c) { flashHint('Add a curve on the Curves tab before tracing.'); return; }
+    S.activeCurveId = c.id;
+  }
+  pushUndo('adding a point');
+  // Insert where it belongs along the curve, so filling a gap works.
+  const idx = c.points.length < 2 ? c.points.length : bestInsert(c.points, imgPt);
+  c.points.splice(idx, 0, imgPt);
+  renderCurveList(); refreshTable(); scheduleSave(); draw();
+}
+
+/** Insert index chosen in screen space, so it matches what the user sees. */
+function bestInsert(points, p) {
+  const vp = S.viewport;
+  const sp = vp.toScreen(p);
+  const scr = points.map((q) => vp.toScreen(q));
+  let best = scr.length, bestD = Infinity;
+  for (let i = 0; i + 1 < scr.length; i++) {
+    const a = scr[i], b = scr[i + 1];
+    const abx = b[0] - a[0], aby = b[1] - a[1];
+    const l2 = abx * abx + aby * aby || 1e-9;
+    const t = Math.max(0, Math.min(1, ((sp[0] - a[0]) * abx + (sp[1] - a[1]) * aby) / l2));
+    const d = Math.hypot(sp[0] - (a[0] + abx * t), sp[1] - (a[1] + aby * t));
+    if (d < bestD) { bestD = d; best = i + 1; }
+  }
+  const dEnd = dist(sp, scr[scr.length - 1]);
+  const dStart = dist(sp, scr[0]);
+  // Only insert mid-curve when the click is clearly closer to the body than to an end.
+  if (dEnd <= bestD * 1.3) return scr.length;
+  if (dStart <= bestD * 1.3) return 0;
+  return best;
+}
+
+function deletePoint({ curveId, index }) {
+  const c = S.project.curves.find((x) => x.id === curveId);
+  if (!c) return;
+  pushUndo('deleting a point');
+  c.points.splice(index, 1);
+  S.hover = null;
+  renderCurveList(); refreshTable(); scheduleSave(); draw();
+}
+
+/**
+ * Pull stray control points onto the line work.
+ *
+ * The policy here was measured against a plan with known offsets rather than
+ * guessed at. Two rules earn their place:
+ *
+ *  - Skip points already sitting on ink. Refining an already-snapped trace
+ *    only shuffles good points around, sometimes onto a neighbouring line.
+ *  - Cap how far a point may move at 3px. Beyond that the "nearest stroke" is
+ *    usually a different curve, and accepting the move is what turned small
+ *    errors into large ones.
+ *
+ * With both, refining a trace made with snapping switched off cut the median
+ * error from 0.19" to 0.07", while a properly snapped trace is left alone.
+ * It is undoable either way.
+ */
+const REFINE_MAX_MOVE_PX = 3;
+
+function refineCurve(c) {
+  if (!S.mask || c.points.length < 2) return;
+  pushUndo(`refining "${c.name}"`);
+  const tangents = controlTangents(c.points);
+  const reach = Math.max(3, S.project.snap.radius);
+  let moved = 0, alreadyGood = 0;
+  c.points = c.points.map((p, i) => {
+    if (onInk(S.mask, p, 0)) { alreadyGood++; return p; }
+    const q = refinePerpendicular(S.mask, p, tangents[i], reach);
+    if (!q || dist(p, q) > REFINE_MAX_MOVE_PX) return p;
+    moved++;
+    return q;
+  });
+  if (!moved) undoStack.pop();
+  flashHint(moved
+    ? `Moved ${moved} point${moved === 1 ? '' : 's'} onto the ink; ${alreadyGood} were already there. ⌘Z to undo.`
+    : 'Every point was already on the ink — nothing to refine.');
+  refreshTable(); scheduleSave(); draw();
+}
+
+const curveKey = (x) => String(x).toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/**
+ * How a curve relates to the other view.
+ *
+ * The two views are paired BY NAME - "Sheer" in the profile is the same line as
+ * "Sheer" in the half-breadth - so both lists deliberately contain a curve of
+ * the same name, which reads like a bug unless the pairing is shown. Renaming
+ * one to disambiguate is exactly the wrong fix: it breaks the pairing and the
+ * curve silently stops contributing. So the link is displayed instead.
+ */
+function pairing(curve) {
+  const sameName = S.project.curvesFor(curve.viewId)
+    .filter((o) => curveKey(o.name) === curveKey(curve.name));
+  const shadowed = sameName.length > 1 && sameName[sameName.length - 1].id !== curve.id;
+  const twin = findCoincident(S.project, curve);
+  if (twin) {
+    return { cls: 'warn', text: 'same line!',
+             title: `This is the same line on the sheet as "${twin.curve.name}" in `
+                  + `${twin.view.name} — within ${twin.medianPx.toFixed(1)}px of it. One of the `
+                  + `two was traced on the wrong drawing; the views need two different curves.` };
+  }
+  const wrong = looksLikeWrongView(S.project, curve);
+  if (wrong) {
+    return { cls: 'warn', text: 'wrong view?',
+             title: `These points are ${wrong.otherDistance.toFixed(0)}" from the `
+                  + `${wrong.other.name} axis but ${wrong.ownDistance.toFixed(0)}" from this `
+                  + `view's — they look traced on the other drawing.` };
+  }
+  // Reported after the geometry checks: a curve on the wrong drawing is a
+  // worse problem than a repeated name, and used to be hidden behind it.
+  if (shadowed) {
+    return { cls: 'warn', text: 'duplicate',
+             title: `Another curve in this view is also called "${curve.name}". Only the last one `
+                  + `counts, so this one is being discarded. Rename or delete it.` };
+  }
+  // The effective offset, not just what the name happens to say - a value typed
+  // into the curve's settings counts every bit as much.
+  const wl = curvePlane(curve);
+  if (wl != null) {
+    const named = waterlineHeight(curve.name) != null;
+    return { cls: 'ok', text: `@ ${formatLength(wl, S.project.output.unitMode)}`,
+             title: named
+               ? 'A waterline: it carries its own height, so it needs no partner curve.'
+               : `Set to ${formatLength(wl, S.project.output.unitMode)} in this curve's settings, `
+                 + `so it needs no partner curve.` };
+  }
+  const other = S.project.views.find((v) => v.id !== curve.viewId);
+  if (!other) return null;
+  const match = S.project.curvesFor(other.id).find((o) => curveKey(o.name) === curveKey(curve.name));
+  if (match) return { cls: 'ok', text: 'linked', title: `Paired with "${match.name}" in ${other.name}.` };
+
+  // Having no partner only matters in the half-breadth view, where a curve
+  // needs a height from somewhere. In the profile it is normal and expected:
+  // the keel sits ON the centreline, and a stem or transom is a profile
+  // feature that was never going to have a half-breadth of its own.
+  const view = S.project.view(curve.viewId);
+  if (view && view.type === 'profile') {
+    if (/keel|rabbet|centreline|centerline/i.test(curve.name)) {
+      return { cls: 'ok', text: 'centreline',
+               title: 'Sits on the centreline, so it closes each section at zero half-breadth. '
+                    + 'No partner curve needed.' };
+    }
+    return { cls: '', text: 'profile only',
+             title: `Appears in the table of offsets and on the lofting sheet, but adds no point `
+                  + `to the sections — nothing gives it a half-breadth. That is fine for a stem `
+                  + `or transom.` };
+  }
+  return { cls: 'warn', text: 'no height',
+           title: `Nothing gives this curve a height: there is no "${curve.name}" in ${other.name}, `
+                + `and the name is not a waterline. Match the name to the profile view, or name it `
+                + `like a waterline ("W.L. 18") to give it a height directly.` };
+}
+
+function renderCurveList() {
+  const host = $('#curve-list');
+  host.textContent = '';
+  const view = S.project.view(S.activeViewId);
+  const curves = S.project.curvesFor(S.activeViewId);
+
+  host.append(el('div', { class: 'part-group',
+    text: `${curves.length} curve${curves.length === 1 ? '' : 's'} in ${view.name}` }));
+
+  if (!curves.length) {
+    host.append(el('div', { class: 'empty', text: 'No curves in this view yet. Add one above.' }));
+    return;
+  }
+  const cal = view.calibration;
+  const unit = S.project.output.unitMode;
+  for (const c of curves) {
+    const on = c.id === S.activeCurveId;
+    // What this curve reads as, in this view's terms. A half-breadth curve that
+    // was traced on the profile drawing reports absurd breadths, which is the
+    // quickest way to see that something is on the wrong drawing.
+    let reads = '';
+    if (cal.ready && c.points.length) {
+      const ys = c.points.map((p) => cal.toReal(p)[1]);
+      reads = `\n${view.measureLabel}: ${formatLength(Math.min(...ys), unit)} to `
+            + `${formatLength(Math.max(...ys), unit)}`;
+    }
+    const row = el('div', { class: `curve-row${on ? ' on' : ''}`,
+      title: `In ${view.name}${reads}`,
+      onclick: (e) => {
+        if (e.target.closest('input, button')) return;
+        S.activeCurveId = c.id; renderCurveList(); renderCurveDetail(); draw();
+      } });
+    row.append(
+      el('input', { type: 'color', class: 'swatch', value: c.color, title: 'Colour',
+        onchange: (e) => { c.color = e.target.value; renderCurveList(); scheduleSave(); draw(); } }),
+      el('input', { type: 'text', class: 'nm', value: c.name,
+        onchange: (e) => { c.name = e.target.value || 'Curve'; refreshTable(); scheduleSave(); } }),
+      el('span', { class: 'ct', text: `${c.points.length} pt` }),
+      (() => {
+        const p = pairing(c);
+        return p ? el('span', { class: `badge ${p.cls}`, text: p.text, title: p.title }) : null;
+      })(),
+      el('button', { class: 'btn tiny', text: c.visible ? '👁' : '⊘', title: 'Show / hide',
+        onclick: () => { c.visible = !c.visible; renderCurveList(); scheduleSave(); draw(); } }),
+      el('button', { class: 'btn tiny', text: c.include ? '⊞' : '⊟', title: 'Include in the offsets table',
+        onclick: () => { c.include = !c.include; renderCurveList(); refreshTable(); scheduleSave(); } }),
+      el('button', { class: 'btn tiny', text: '↧', title: 'Refine every point onto the ink',
+        onclick: () => refineCurve(c) }),
+      el('button', { class: 'btn tiny danger', text: '✕', title: 'Delete curve',
+        onclick: () => {
+          if (!confirm(`Delete "${c.name}" and its ${c.points.length} points?`)) return;
+          pushUndo(`deleting "${c.name}"`);
+          S.project.removeCurve(c.id);
+          if (S.activeCurveId === c.id) S.activeCurveId = null;
+          renderCurveList(); refreshTable(); scheduleSave(); draw();
+        } }),
+    );
+    host.append(row);
+  }
+}
+
+/**
+ * Settings for the selected curve.
+ *
+ * Chiefly the fixed offset it lies at. Reading it off the name works for
+ * "W.L. 18" but not for a plan that letters its waterlines, or writes them in a
+ * way no parser would guess — and the name is a poor place to keep a number
+ * that the geometry depends on. So the name can suggest it and this can
+ * override it.
+ */
+/**
+ * Mark a curve as a plank edge, when its name does not say so.
+ *
+ * A landing is where the hull turns a corner and one plank lands on the next,
+ * and the name usually gives it away — chine, lap, land, knuckle. Usually is
+ * not always: the Shellback's bottom edge is a land the garboard laps onto and
+ * the plan labels it BOTTOM. Guessing harder would only move the problem, so
+ * the curve carries the answer, exactly as it does for a waterline's height.
+ */
+/**
+ * Mark a curve as a TIMBER on the hull rather than the hull's own surface.
+ *
+ * An external keel is drawn on the profile like every other line, but it is a
+ * piece of wood screwed to the outside of the bottom. Left as hull, every
+ * section runs down to it: the moulds come out as deep as the keel and the
+ * bottom panel is developed around a shape that is not there. Marked, it drops
+ * out of the sections and becomes a part in its own right — and because its
+ * OUTSIDE is drawn and the hull line it lands on is drawn too, the timber is
+ * the region between them, taper and all.
+ */
+function structureToggle(c) {
+  const box = el('input', { type: 'checkbox' });
+  box.checked = !!c.structure;
+  box.addEventListener('change', () => {
+    c.structure = box.checked;
+    renderCurveList(); renderCurveDetail(); refreshTable(); refreshSections();
+    scheduleSave(); draw();
+  });
+  const wrap = el('label', { class: 'check' }, box,
+    el('span', { text: ' Structure — a timber on the hull, not the hull surface' }));
+  const why = el('div', { class: 'note', text: c.structure
+    ? 'Kept out of the sections, and cut as a part: the shape between this line and the '
+      + 'keel/rabbet it lands on, so the taper comes from the drawing rather than a thickness.'
+    : 'Counted as hull surface. Tick this for an external keel, skeg or shoe — anything '
+      + 'fastened ON the hull, whose line would otherwise drag every section down to it.' });
+  return el('div', {}, wrap, why);
+}
+
+function landingToggle(c) {
+  const auto = isLanding({ landing: null }, c.name);
+  const on = typeof c.landing === 'boolean' ? c.landing : auto;
+  const box = el('input', { type: 'checkbox' });
+  box.checked = on;
+  box.addEventListener('change', () => {
+    // Back to null when the choice agrees with the name, so a rename still
+    // does the right thing by itself.
+    c.landing = box.checked === auto ? null : box.checked;
+    renderCurveList(); renderCurveDetail(); refreshTable(); refreshSections();
+    scheduleSave(); draw();
+  });
+  const wrap = el('label', { class: 'check' }, box,
+    el('span', { text: ' Plank edge — the hull turns a corner here' }));
+  const why = el('div', { class: 'note', text: on
+    ? 'Splits the hull here: the regions either side of it are separate planks, and the '
+      + 'angle it turns through is the bevel for that land.'
+    : 'Treated as a shape reference only — it adds a point to the sections but does not '
+      + 'divide the planking.' });
+  return el('div', {}, wrap, why);
+}
+
+function renderCurveDetail() {
+  const host = $('#curve-detail');
+  host.textContent = '';
+  const c = activeCurve();
+  if (!c) return;
+  const view = S.project.view(c.viewId);
+  const fromName = waterlineHeight(c.name);
+  const effective = curvePlane(c);
+  const isEdge = S.project.curvesFor(
+    S.project.views.find((v) => v.id !== c.viewId).id).some((o) => curveKey(o.name) === curveKey(c.name));
+
+  const across = view.type === 'halfbreadth'
+    ? { label: 'Height above baseline', what: 'waterline' }
+    : { label: 'Half-breadth off the centreline', what: 'buttock' };
+
+  host.append(el('div', { class: 'hd' },
+    el('span', { class: 'swatch', style: `background:${c.color}` }),
+    el('span', { text: c.name }),
+    el('span', { class: 'badge', text: `${c.points.length} pt` })));
+
+  if (isEdge) {
+    host.append(el('div', { class: 'note', text:
+      `Paired with the curve of the same name in the other view, so its `
+      + `${across.what === 'waterline' ? 'height' : 'half-breadth'} comes from there. `
+      + `No fixed offset needed.` }));
+    host.append(landingToggle(c));
+    host.append(structureToggle(c));
+    return;
+  }
+
+  host.append(el('label', { class: 'field' },
+    el('span', { text: `${across.label} (${across.what})` }),
+    el('input', {
+      type: 'text',
+      value: Number.isFinite(c.plane) ? formatLength(c.plane, S.project.output.unitMode) : '',
+      placeholder: fromName != null
+        ? `${formatLength(fromName, S.project.output.unitMode)} — read from the name`
+        : `e.g. 1-6-0`,
+      onchange: (e) => {
+        const t = e.target.value.trim();
+        if (!t) { c.plane = null; }
+        else {
+          const v = parseLength(t);
+          c.plane = Number.isFinite(v) ? v : null;
+        }
+        renderCurveList(); renderCurveDetail(); refreshTable(); refreshSections();
+        scheduleSave(); draw();
+      },
+    })));
+
+  host.append(structureToggle(c));
+  host.append(el('div', { class: 'note', text: effective != null
+    ? `This curve contributes a point at ${across.label.toLowerCase()} `
+      + `${formatLength(effective, S.project.output.unitMode)} on every station.`
+    : `Nothing gives this curve a ${across.what === 'waterline' ? 'height' : 'half-breadth'} yet, `
+      + `so it adds no point to the sections. Either type one above, or rename it to match a `
+      + `curve in the other view.` }));
+}
+
+$('#btn-addcurve').addEventListener('click', () => {
+  const name = $('#in-preset').value.trim();
+  if (!name) { flashHint('Give the curve a name first.'); return; }
+
+  // Curves are keyed by name within a view, so a second one of the same name
+  // shadows the first and quietly wins. Adding a name that is already here
+  // almost always means "let me carry on with that one", so do that instead.
+  const existing = S.project.curvesFor(S.activeViewId)
+    .find((c) => curveKey(c.name) === curveKey(name));
+  if (existing) {
+    S.activeCurveId = existing.id;
+    setTool('trace');
+    renderCurveList(); draw();
+    flashHint(`"${existing.name}" is already in this view with ${existing.points.length} `
+      + `point${existing.points.length === 1 ? '' : 's'} — selected it rather than adding a second.`);
+    return;
+  }
+
+  pushUndo('adding a curve');
+  const c = S.project.addCurve(S.activeViewId, name);
+  S.activeCurveId = c.id;
+  setTool('trace');
+  const taken = new Set(S.project.curvesFor(S.activeViewId).map((x) => curveKey(x.name)));
+  const next = CURVE_PRESETS[S.project.view(S.activeViewId).type].find((n) => !taken.has(curveKey(n)));
+  if (next) $('#in-preset').value = next;
+  renderCurveList(); renderCurveDetail(); refreshTable(); scheduleSave(); draw();
+});
+
+$('#in-activeview').addEventListener('change', (e) => { S.activeViewId = e.target.value; refreshAll(); });
+
+// ─── table ────────────────────────────────────────────────────────────────
+function refreshTable() {
+  const table = buildTable(S.project);
+  const { scale, unitMode } = S.project.output;
+  const host = $('#table-out');
+  host.textContent = '';
+
+  const warnHost = $('#warnings');
+  warnHost.textContent = '';
+  if (table.warnings.length) {
+    warnHost.append(el('div', { class: 'warn-box' },
+      el('b', { text: 'Worth checking' }),
+      el('ul', {}, table.warnings.map((w) => el('li', { text: w })))));
+  }
+
+  if (!table.groups.length || !table.stations.length) {
+    host.append(el('div', { class: 'empty', text:
+      !table.stations.length ? 'Set some stations to build the table.' : 'Trace a curve to build the table.' }));
+  }
+
+  for (const g of table.groups) {
+    const t = el('table');
+    t.append(el('caption', { text: g.view.measureLabel }));
+    t.append(el('thead', {}, el('tr', {},
+      el('th', { text: 'Stn' }), el('th', { text: 'Pos' }),
+      g.curves.map((r) => el('th', { text: r.curve.name })))));
+    const body = el('tbody');
+    table.stations.forEach((st, i) => {
+      body.append(el('tr', {},
+        el('td', { text: st.name }),
+        el('td', { text: formatLength(st.x * scale, unitMode) }),
+        g.curves.map((r) => {
+          const cell = r.cells[i];
+          const txt = cellText(cell, scale, unitMode);
+          const cls = cell.ambiguous ? 'amb' : cell.extrapolated ? 'extrap' : txt ? '' : 'miss';
+          return el('td', {
+            class: cls,
+            title: cell.ambiguous ? 'The curve crosses this station more than once'
+              : cell.extrapolated ? 'Extrapolated — the trace stops short of this station'
+              : null,
+            text: txt || '—',
+          });
+        })));
+    });
+    t.append(body);
+    host.append(t);
+  }
+
+  refreshSections();
+  const span = drawingSpan(S.project);
+  $('#scale-info').textContent = Number.isFinite(span)
+    ? `Drawing spans ${formatLength(span, 'fie')} over the stations → ${formatLength(span * scale, unitMode)} at ×${scale}`
+    : 'Set at least two stations to scale by overall length.';
+  updateHint();
+}
+
+function setScale(v) {
+  S.project.output.scale = v;
+  $('#in-scale').value = String(Number(v.toFixed(6)));
+  refreshTable(); scheduleSave();
+}
+$('#in-scale').addEventListener('change', (e) => {
+  const v = Number(e.target.value);
+  if (Number.isFinite(v) && v > 0) { $('#in-target').value = ''; setScale(v); }
+  else e.target.value = String(S.project.output.scale);
+});
+$('#in-target').addEventListener('change', (e) => {
+  const target = parseLength(e.target.value);
+  const span = drawingSpan(S.project);
+  if (!Number.isFinite(target) || !Number.isFinite(span) || span === 0) {
+    $('#scale-info').textContent = 'Need a readable length and at least two stations.';
+    return;
+  }
+  setScale(target / span);
+});
+
+$('#in-extrap').addEventListener('change', (e) => {
+  const v = parseLength(e.target.value);
+  S.project.output.extrapolate = Number.isFinite(v) && v >= 0 ? v : 0;
+  e.target.value = formatLength(S.project.output.extrapolate, 'fie');
+  refreshTable(); scheduleSave();
+});
+
+$('#btn-copy').addEventListener('click', async () => {
+  const csv = toCSV(S.project, buildTable(S.project));
+  try { await navigator.clipboard.writeText(csv); flashHint('Table copied as CSV.'); }
+  catch { flashHint('Clipboard blocked — use Export CSV instead.'); }
+});
+$('#btn-csv').addEventListener('click', () =>
+  download(`${slug(S.project.name)}-offsets.csv`, toCSV(S.project, buildTable(S.project)), 'text/csv'));
+$('#btn-json').addEventListener('click', () =>
+  download(`${slug(S.project.name)}-offsets.json`,
+    JSON.stringify(toJSONExport(S.project, buildTable(S.project)), null, 2), 'application/json'));
+
+const slug = (s) => (s || 'plan').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'plan';
+
+// ─── CAD / sections ───────────────────────────────────────────────────────
+function cadOptions() {
+  const o = S.project.output;
+  return {
+    scale: o.scale || 1,
+    plankThickness: o.plankThickness || 0,
+    mirror: !!o.mirrorSections,
+    units: o.dxfUnits || 'in',
+    unitMode: o.unitMode,
+    bottomStrakes: o.bottomStrakes || 1,
+    sideStrakes: o.sideStrakes || 1,
+    lap: o.lap || 0,
+    lapEdge: o.lapEdge || 'upper',
+    sheetLength: o.sheetLength || 96,
+    sheetWidth: o.sheetWidth || 48,
+    rotations: o.rotations ?? 4,
+    backboneThickness: o.backboneThickness ?? 0.75,
+    setupHeight: Number.isFinite(o.setupHeight) ? o.setupHeight : undefined,
+  };
+}
+
+function refreshSections() {
+  const opts = cadOptions();
+  const { sections, warnings } = prepareSections(S.project, opts);
+  drawBodyPlan($('#body-plan'), sections);
+
+  const pts = sections.reduce((a, s) => a + s.points.length, 0);
+  const unit = S.project.output.unitMode;
+  if (sections.length) {
+    const ys = sections.flatMap((s) => s.points.map((p) => p.y));
+    const zs = sections.flatMap((s) => s.points.map((p) => p.z));
+    const beam = Math.max(...ys) * (opts.mirror ? 2 : 1);
+    const depth = Math.max(...zs) - Math.min(...zs);
+    $('#bodyplan-info').textContent =
+      `${sections.length} sections, ${pts} derived points. `
+      + `${opts.mirror ? 'Beam' : 'Half-beam'} ${formatLength(beam, unit)}, `
+      + `depth ${formatLength(depth, unit)}`
+      + (Math.min(...zs) < -0.5 ? `, reaching ${formatLength(Math.min(...zs), unit)} BELOW the baseline.` : '.');
+  } else {
+    $('#bodyplan-info').textContent = 'Nothing to show yet — trace curves in both views, then set some stations.';
+  }
+
+  // Per-station notes are the useful ones (a curve missing at one station), but
+  // there is one per station, so collapse the repeats.
+  const tally = new Map();
+  for (const s of sections) for (const w of s.warnings) tally.set(w, (tally.get(w) || 0) + 1);
+  const lines = [...warnings, ...[...tally].map(([w, n]) => n > 1 ? `${w} (at ${n} stations)` : w)];
+
+  const host = $('#section-warnings');
+  host.textContent = '';
+  if (lines.length) {
+    host.append(el('div', { class: 'warn-box' },
+      el('b', { text: 'Worth checking' }),
+      el('ul', {}, lines.slice(0, 8).map((w) => el('li', { text: w })))));
+  }
+  renderParts();
+  renderPartsPreview();
+
+  // Worked out once, up front: every readout below reports some aspect of it.
+  const planking = sections.length ? buildPlanking(sections, opts) : null;
+
+  // What the nest actually costs, since that is the number that buys plywood.
+  if (planking && planking.sheets.length) {
+    const flat = nestPartsShape(partInstances(S._parts || []), { ...opts, rotations: 1 });
+    const saved = flat.sheets.length - planking.sheets.length;
+    $('#nest-info').textContent = `${planking.sheets.length} sheet(s) of stock`
+      + (saved > 0 ? `, ${saved} fewer than without rotation.` : '.');
+  } else {
+    $('#nest-info').textContent = '';
+  }
+
+  renderPackageInfo();
+  drawPanels($('#panel-preview'), previewNest());
+  renderAssembly(planking);
+  $('#planking-info').textContent = planking && planking.panels.length
+    ? `${planking.panels.length} panel${planking.panels.length === 1 ? '' : 's'} per side on `
+      + `${planking.sheets.length} sheet(s). Worst distortion `
+      + `${formatLength(planking.worstDistortion, 'in')}", girth shortfall `
+      + `${formatLength(planking.worstCurvature, 'in')}".`
+    : 'No panels yet — the chine must be traced at every station.';
+  for (const w of (planking?.warnings || [])) lines.push(w);
+  if (lines.length) {
+    host.textContent = '';
+    host.append(el('div', { class: 'warn-box' },
+      el('b', { text: 'Worth checking' }),
+      el('ul', {}, lines.slice(0, 8).map((w) => el('li', { text: w })))));
+  }
+
+  if (!opts.plankThickness && sections.length) {
+    host.append(el('div', { class: 'callout', text:
+      'No plank thickness set, so these are outside-of-planking hull lines. Cut molds to '
+      + 'this and the hull comes out two plank thicknesses fat.' }));
+  }
+}
+
+/**
+ * The assembly diagram, rendered at the source image's own resolution and then
+ * shown small.
+ *
+ * The preview is a scaled copy of the very canvas that gets exported, so what
+ * you check on screen is what lands on the PNG - no second rendering path to
+ * drift out of step with the first.
+ */
+function renderAssembly(planking) {
+  const cv = $('#assembly-preview');
+  const c = cv.getContext('2d');
+  const r = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * dpr));
+  cv.height = Math.max(1, Math.round(r.height * dpr));
+  c.save(); c.scale(dpr, dpr); c.clearRect(0, 0, r.width, r.height);
+
+  if (!S.image) {
+    $('#assembly-info').textContent = 'Load a plan image first.';
+    c.restore();
+    return;
+  }
+  const full = renderAssemblyFull(planking);
+  if (!full) { c.restore(); return; }
+
+  const k = Math.min(r.width / full.canvas.width, r.height / full.canvas.height);
+  const w = full.canvas.width * k, h = full.canvas.height * k;
+  c.drawImage(full.canvas, (r.width - w) / 2, (r.height - h) / 2, w, h);
+  c.restore();
+
+  $('#assembly-info').textContent = full.regions.length
+    ? `${full.regions.length} shaded region(s): `
+      + [...new Set(full.regions.map((x) => x.region))].join(', ') + '.'
+    : 'Nothing to shade yet - trace the sheer, chine and keel.';
+}
+
+/** The diagram at the source image's own resolution. */
+function renderAssemblyFull(planking) {
+  if (!S.image) return null;
+  const off = document.createElement('canvas');
+  off.width = S.image.naturalWidth;
+  off.height = S.image.naturalHeight;
+  const ctx2 = off.getContext('2d');
+  const regions = drawAssembly(ctx2, S.image, S.project, planking);
+  return { canvas: off, regions };
+}
+
+/**
+ * The shaded diagram as PNG bytes, for the files export.
+ *
+ * A canvas only exists in the browser, so this is the one piece of the package
+ * the app has to hand in rather than the package building for itself.
+ */
+function planOverlayBytes(planking) {
+  const full = renderAssemblyFull(planking);
+  if (!full || !full.regions.length) return null;
+  const b64 = full.canvas.toDataURL('image/png').split(',')[1] || '';
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+
+/**
+ * The nested sheets, so you can see how the panels land on the stock.
+ *
+ * Laid out in a grid rather than a single column: a sixteen-foot boat wants
+ * enough sheets that stacking them all vertically makes each one a hairline.
+ */
+/** Nest exactly what is selected, so the preview matches what exports. */
+function previewNest() {
+  const ids = selectedIds();
+  const chosen = (S._parts || []).filter((p) => ids.has(p.id));
+  if (!chosen.length) return null;
+  return nestPartsShape(partInstances(chosen), cadOptions());
+}
+
+function drawPanels(cv, planking) {
+  const c = cv.getContext('2d');
+  const r = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * dpr));
+  cv.height = Math.max(1, Math.round(r.height * dpr));
+  c.save(); c.scale(dpr, dpr); c.clearRect(0, 0, r.width, r.height);
+  const sheets = planking?.sheets || [];
+  if (!sheets.length || !r.width) { c.restore(); return; }
+
+  const opts = cadOptions();
+  const gap = 6;
+  // Pick the column count that lets the sheets come out biggest.
+  let best = { cols: 1, k: 0 };
+  for (let cols = 1; cols <= sheets.length; cols++) {
+    const rows = Math.ceil(sheets.length / cols);
+    const cw = (r.width - gap * (cols + 1)) / cols;
+    const ch = (r.height - gap * (rows + 1)) / rows;
+    const k = Math.min(cw / opts.sheetLength, ch / opts.sheetWidth);
+    if (k > best.k) best = { cols, k, rows };
+  }
+  const { cols, k, rows } = best;
+  const sheetW = opts.sheetLength * k, sheetH = opts.sheetWidth * k;
+  const ox0 = (r.width - (cols * sheetW + (cols - 1) * gap)) / 2;
+  const oy0 = (r.height - (rows * sheetH + (rows - 1) * gap)) / 2;
+
+  sheets.forEach((sheet, i) => {
+    const ox = ox0 + (i % cols) * (sheetW + gap);
+    const oy = oy0 + Math.floor(i / cols) * (sheetH + gap);
+    const Y = (v) => oy + (opts.sheetWidth - v) * k;      // sheet drawn with v up
+
+    c.strokeStyle = 'rgba(135,148,168,.45)';
+    c.lineWidth = 1;
+    c.strokeRect(ox, oy, sheetW, sheetH);
+
+    for (const { piece, du, dv } of sheet.placed) {
+      c.beginPath();
+      piece.outline.forEach((p, n) => {
+        const x = ox + (p.u + du) * k, y = Y(p.v + dv);
+        return n ? c.lineTo(x, y) : c.moveTo(x, y);
+      });
+      c.closePath();
+      // bottom strakes cool, topsides warm; the second side drawn fainter
+      const hue = piece.kind === 'mold' ? 140 : piece.kind === 'backbone' ? 275
+        : piece.kind === 'transom' ? 340 : piece.region === 'bottom' ? 200 : 28;
+      c.fillStyle = `hsla(${hue}, 75%, 60%, ${(piece.instance || 1) === 1 ? 0.35 : 0.18})`;
+      c.fill();
+      c.strokeStyle = `hsl(${hue}, 75%, 66%)`;
+      c.lineWidth = 1;
+      c.stroke();
+    }
+  });
+  c.restore();
+}
+
+/**
+ * Draw the derived sections as a body plan — every station overlaid on one
+ * centreline. Seeing them stacked is the quickest way to spot a bad point:
+ * a fair hull nests neatly, and a mis-traced station jumps straight out.
+ */
+function drawBodyPlan(cv, sections) {
+  const ctx2 = cv.getContext('2d');
+  const r = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * dpr));
+  cv.height = Math.max(1, Math.round(r.height * dpr));
+  ctx2.save();
+  ctx2.scale(dpr, dpr);
+  ctx2.clearRect(0, 0, r.width, r.height);
+  if (!sections.length || !r.width) { ctx2.restore(); return; }
+
+  const all = sections.flatMap((s) => s.points);
+  const minY = Math.min(0, ...all.map((p) => p.y)), maxY = Math.max(...all.map((p) => p.y));
+  const minZ = Math.min(0, ...all.map((p) => p.z)), maxZ = Math.max(...all.map((p) => p.z));
+  const pad = 18;
+  const k = Math.min((r.width - pad * 2) / Math.max(1e-6, maxY - minY),
+                     (r.height - pad * 2) / Math.max(1e-6, maxZ - minZ));
+  const ox = (r.width - (maxY - minY) * k) / 2 - minY * k;
+  const oz = r.height - pad - (0 - minZ) * k;
+  const X = (y) => ox + y * k;
+  const Y = (z) => oz - z * k;
+
+  // baseline and centreline, the two references the sections hang off
+  ctx2.strokeStyle = 'rgba(135,148,168,.45)';
+  ctx2.lineWidth = 1;
+  ctx2.beginPath();
+  ctx2.moveTo(pad, Y(0)); ctx2.lineTo(r.width - pad, Y(0));
+  ctx2.moveTo(X(0), pad); ctx2.lineTo(X(0), r.height - pad);
+  ctx2.stroke();
+
+  sections.forEach((s, i) => {
+    const hue = (i / Math.max(1, sections.length)) * 250;
+    ctx2.strokeStyle = `hsl(${hue}, 70%, 62%)`;
+    ctx2.lineWidth = 1.6;
+    ctx2.beginPath();
+    s.points.forEach((p, j) => (j ? ctx2.lineTo(X(p.y), Y(p.z)) : ctx2.moveTo(X(p.y), Y(p.z))));
+    ctx2.stroke();
+    // the derived points themselves, so a stray one is visible
+    ctx2.fillStyle = `hsl(${hue}, 70%, 72%)`;
+    for (const p of s.points) {
+      ctx2.beginPath();
+      ctx2.arc(X(p.y), Y(p.z), 1.8, 0, Math.PI * 2);
+      ctx2.fill();
+    }
+  });
+  ctx2.restore();
+}
+
+$('#in-mirror').addEventListener('change', (e) => {
+  S.project.output.mirrorSections = e.target.checked;
+  refreshSections(); scheduleSave();
+});
+$('#in-plank').addEventListener('change', (e) => {
+  const v = parseLength(e.target.value);
+  S.project.output.plankThickness = Number.isFinite(v) && v >= 0 ? v : 0;
+  e.target.value = formatLength(S.project.output.plankThickness, 'fie');
+  refreshSections(); scheduleSave();
+});
+const numField = (sel, key, min, max) => $(sel).addEventListener('change', (e) => {
+  const v = Math.round(Number(e.target.value));
+  S.project.output[key] = Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min;
+  e.target.value = S.project.output[key];
+  refreshSections(); scheduleSave();
+});
+numField('#in-bottomstrakes', 'bottomStrakes', 1, 24);
+numField('#in-sidestrakes', 'sideStrakes', 1, 24);
+
+const lenField = (sel, key) => $(sel).addEventListener('change', (e) => {
+  const v = parseLength(e.target.value);
+  if (Number.isFinite(v) && v > 0) S.project.output[key] = v;
+  e.target.value = formatLength(S.project.output[key], 'fie');
+  refreshSections(); scheduleSave();
+});
+lenField('#in-sheetlen', 'sheetLength');
+lenField('#in-sheetwid', 'sheetWidth');
+
+// The lap is the one length that may legitimately be zero - a plywood-chine
+// boat has no laps at all - so it cannot go through lenField, which rejects it.
+$('#in-lap').addEventListener('change', (e) => {
+  const v = parseLength(e.target.value);
+  S.project.output.lap = Number.isFinite(v) && v >= 0 ? v : 0;
+  e.target.value = formatLength(S.project.output.lap, 'fie');
+  refreshSections(); scheduleSave();
+});
+$('#in-lapedge').addEventListener('change', (e) => {
+  S.project.output.lapEdge = e.target.value === 'lower' ? 'lower' : 'upper';
+  refreshSections(); scheduleSave();
+});
+
+lenField('#in-backbone', 'backboneThickness');
+$('#in-setupheight').addEventListener('change', (e) => {
+  const v = parseLength(e.target.value);
+  S.project.output.setupHeight = Number.isFinite(v) && v > 0 ? v : null;
+  e.target.value = Number.isFinite(S.project.output.setupHeight)
+    ? formatLength(S.project.output.setupHeight, 'fie') : '';
+  refreshSections(); scheduleSave();
+});
+
+$('#in-rotations').addEventListener('change', (e) => {
+  S.project.output.rotations = Number(e.target.value) || 4;
+  refreshSections(); scheduleSave();
+});
+
+$('#in-dxfunits').addEventListener('change', (e) => {
+  S.project.output.dxfUnits = e.target.value;
+  scheduleSave();
+});
+
+/**
+ * The parts picker.
+ *
+ * Selection is stored as the ids that are OFF rather than the ids that are on,
+ * so a part that appears later - because a strake count went up, or a station
+ * was added - is included by default instead of silently missing from an export.
+ */
+function isPartOn(id) { return !(S.project.output.partsOff || []).includes(id); }
+
+function setPartOn(id, on) {
+  const off = new Set(S.project.output.partsOff || []);
+  if (on) off.delete(id); else off.add(id);
+  S.project.output.partsOff = [...off];
+  renderParts(); renderPartsPreview(); scheduleSave();
+}
+
+function renderParts() {
+  const host = $('#parts-list');
+  host.textContent = '';
+  const { parts } = collectParts(S.project, cadOptions());
+  S._parts = parts;
+  if (!parts.length) {
+    host.append(el('div', { class: 'empty', text: 'No parts yet — trace curves in both views.' }));
+    return;
+  }
+  const unit = S.project.output.unitMode;
+  for (const kind of ['mold', 'backbone', 'transom', 'panel']) {
+    const group = parts.filter((p) => p.kind === kind);
+    if (!group.length) continue;
+    const on = group.filter((p) => isPartOn(p.id)).length;
+    host.append(el('div', { class: 'part-group',
+      text: `${{ mold: 'Station molds', backbone: 'Centreline timbers',
+                   transom: 'Transom', panel: 'Plank panels' }[kind]} — ${on} of ${group.length} selected` }));
+    for (const part of group) {
+      const checked = isPartOn(part.id);
+      host.append(el('div', { class: `part-row${checked ? '' : ' off'}` },
+        el('input', { type: 'checkbox', checked, onchange: (e) => setPartOn(part.id, e.target.checked) }),
+        el('span', { class: 'nm', text: part.name + (part.qty > 1 ? ` ×${part.qty}` : '') }),
+        el('span', { class: 'dim',
+          text: `${formatLength(part.length, unit)} × ${formatLength(part.width, unit)}` })));
+    }
+  }
+}
+
+/**
+ * A thumbnail of every part, drawn to its own scale with its real size beneath.
+ *
+ * A shape you are about to cut plywood from should be looked at first. The
+ * dimensions matter as much as the outline: a mold that says it is five feet
+ * tall and nine inches wide is wrong in a way the picture alone might not
+ * give away.
+ */
+function renderPartsPreview() {
+  const host = $('#parts-preview');
+  host.textContent = '';
+  const parts = S._parts || [];
+  const unit = S.project.output.unitMode;
+
+  for (const part of parts) {
+    const on = isPartOn(part.id);
+    const cell = el('div', { class: `thumb${on ? '' : ' off'}`,
+      title: `${part.name} — ${formatLength(part.length, unit)} x ${formatLength(part.width, unit)}`
+           + `${part.qty > 1 ? `, cut ${part.qty}` : ''}\n${part.note}`,
+      onclick: () => setPartOn(part.id, !on) });
+    const cv = el('canvas');
+    cell.append(cv, el('div', { class: 'cap' },
+      el('b', { text: part.name.replace(/^(Mold|Panel) /, '') }),
+      document.createTextNode(` ${formatLength(part.length, unit)}`)));
+    host.append(cell);
+    drawPartThumb(cv, part);
+  }
+}
+
+function drawPartThumb(cv, part) {
+  const r = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, r.width || 90), h = Math.max(1, r.height || 64);
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  const c = cv.getContext('2d');
+  c.save(); c.scale(dpr, dpr); c.clearRect(0, 0, w, h);
+
+  const us = part.outline.map((p) => p.u), vs = part.outline.map((p) => p.v);
+  const minU = Math.min(...us), maxU = Math.max(...us);
+  const minV = Math.min(...vs), maxV = Math.max(...vs);
+  const pad = 5;
+  const k = Math.min((w - pad * 2) / Math.max(1e-6, maxU - minU),
+                     (h - pad * 2) / Math.max(1e-6, maxV - minV));
+  const X = (u) => (w - (maxU - minU) * k) / 2 + (u - minU) * k;
+  const Y = (v) => h - (h - (maxV - minV) * k) / 2 - (v - minV) * k;
+
+  for (const m of part.marks || []) {
+    c.strokeStyle = 'rgba(0,194,255,.45)';
+    c.lineWidth = 0.7;
+    c.beginPath(); c.moveTo(X(m.a.u), Y(m.a.v)); c.lineTo(X(m.b.u), Y(m.b.v)); c.stroke();
+  }
+  c.beginPath();
+  part.outline.forEach((p, i) => (i ? c.lineTo(X(p.u), Y(p.v)) : c.moveTo(X(p.u), Y(p.v))));
+  c.closePath();
+  const hue = part.kind === 'mold' ? 140 : part.kind === 'backbone' ? 275
+    : part.kind === 'transom' ? 340 : 28;
+  c.fillStyle = `hsla(${hue}, 70%, 60%, .2)`;
+  c.fill();
+  c.strokeStyle = `hsl(${hue}, 70%, 66%)`;
+  c.lineWidth = 1.2;
+  c.stroke();
+  c.restore();
+}
+
+function selectedIds() {
+  return new Set((S._parts || []).filter((p) => isPartOn(p.id)).map((p) => p.id));
+}
+
+$('.tab[data-tab="sections"]').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-select]');
+  if (!b) return;
+  const parts = S._parts || [];
+  const off = new Set(S.project.output.partsOff || []);
+  for (const p of parts) {
+    const want = b.dataset.select === 'all' ? true
+      : b.dataset.select === 'none' ? false
+      : b.dataset.select === 'molds' ? p.kind === 'mold'
+      : p.kind === 'panel';
+    if (want) off.delete(p.id); else off.add(p.id);
+  }
+  S.project.output.partsOff = [...off];
+  renderParts(); renderPartsPreview(); scheduleSave();
+});
+
+/**
+ * The options BOTH exports are built from.
+ *
+ * There is one of these on purpose. The PDF and the zip are the same package,
+ * so they must be handed the same settings and the same part selection - the
+ * moment each builds its own options they start to drift.
+ */
+function packageOptions() {
+  return {
+    ...cadOptions(),
+    gridSpacing: S.project.output.loftGrid || 6,
+    paper: S.project.output.paper || 'letter',
+    selectedIds: selectedIds(),
+  };
+}
+
+$('#in-loftgrid').addEventListener('change', (e) => {
+  const v = parseLength(e.target.value);
+  S.project.output.loftGrid = Number.isFinite(v) && v > 0 ? v : 6;
+  e.target.value = formatLength(S.project.output.loftGrid, 'fie');
+  refreshSections(); scheduleSave();
+});
+
+for (const [id, def] of Object.entries(PAPER)) {
+  $('#in-paper').append(el('option', { value: id, text: def.label }));
+}
+$('#in-paper').addEventListener('change', (e) => {
+  S.project.output.paper = e.target.value; refreshSections(); scheduleSave();
+});
+
+/** What both exports will contain, said once, before either is clicked. */
+function renderPackageInfo() {
+  const chosen = (S._parts || []).filter((q) => isPartOn(q.id));
+  if (!chosen.length) {
+    $('#pdf-info').textContent = 'Select some parts above.';
+    $('#cad-info').textContent = '';
+    return;
+  }
+  let manifest;
+  try {
+    manifest = packageManifest(buildPackage(S.project, packageOptions()));
+  } catch (err) {
+    $('#pdf-info').textContent = `Could not build the package: ${err.message}`;
+    return;
+  }
+  const pages = manifest.reduce((a, b) => a + b.pages.length, 0);
+  const files = manifest.reduce((a, b) => a + b.files.length, 0);
+  // A block the app hands in at export time is not missing, it just is not
+  // built yet - so it must not be reported as a gap.
+  const supplied = manifest.filter((b) => b.supplied);
+  const empty = manifest.filter((b) => !b.supplied && !b.pages.length && !b.files.length);
+  const got = manifest.filter((b) => b.pages.length || b.files.length);
+  $('#pdf-info').textContent =
+    `${pages} page(s) on ${PAPER[S.project.output.paper || 'letter'].label}, `
+    + `${files + 1 + (S.image ? supplied.length : 0)} file(s), from the same `
+    + `${got.length + (S.image ? supplied.length : 0)} section(s): `
+    + [...got.map((b) => b.title), ...(S.image ? supplied.map((b) => b.title) : [])].join(', ') + '.';
+  $('#cad-info').textContent = empty.length
+    ? `Nothing to export yet for: ${empty.map((b) => b.title).join(', ')}.`
+    : 'Both exports carry every section. Each states which parts are in only one format, and why.';
+}
+
+$('#btn-pdf').addEventListener('click', () => {
+  const r = buildBookPdf(S.project, packageOptions());
+  if (!r.blob) { flashHint(r.warnings?.[0] || 'Nothing selected.'); return; }
+  downloadBlob(`${slug(S.project.name)}-package.pdf`, r.blob);
+  flashHint(`${r.pages} page(s): `
+    + r.manifest.filter((b) => b.pages.length).map((b) => b.title).join(', ') + '.'
+    + (r.tooBig?.length ? ` ${r.tooBig.length} part(s) do not fit the stock.` : ''));
+});
+
+$('#btn-cad').addEventListener('click', () => {
+  const opts = packageOptions();
+  const { sections } = prepareSections(S.project, opts);
+  const planking = sections.length ? buildPlanking(sections, opts) : null;
+  const bundle = buildFullBundle(S.project, { ...opts, planOverlay: planOverlayBytes(planking) });
+  if (!bundle.blob) {
+    flashHint(bundle.warnings?.[0] || 'Nothing to export yet — trace curves in both views first.');
+    return;
+  }
+  downloadBlob(`${slug(S.project.name)}-package.zip`, bundle.blob);
+  flashHint(`${bundle.names.length} file(s): `
+    + bundle.manifest.filter((b) => b.files.length).map((b) => b.title).join(', ') + '.');
+});
+
+// ─── scale against waste ──────────────────────────────────────────────────
+// The question this answers is not "how big is my boat" but "how big can it be
+// before it costs another sheet" — and, just as often, "is there a BIGGER boat
+// than mine that costs less". Both come straight out of nesting the whole thing
+// at a range of scales, and neither can be read off the drawing.
+
+const S_SWEEP = { rows: [], running: false, cancel: false };
+
+function sweepOptions() {
+  const o = S.project.output;
+  return {
+    plankThickness: o.plankThickness || 0,
+    mirror: !!o.mirrorSections,
+    unitMode: o.unitMode,
+    bottomStrakes: o.bottomStrakes || 1,
+    sideStrakes: o.sideStrakes || 1,
+    lap: o.lap || 0,
+    lapEdge: o.lapEdge || 'upper',
+    sheetLength: o.sheetLength || 96,
+    sheetWidth: o.sheetWidth || 48,
+    rotations: o.rotations ?? 4,
+    backboneThickness: o.backboneThickness ?? 0.75,
+    setupHeight: Number.isFinite(o.setupHeight) ? o.setupHeight : undefined,
+    selectedIds: selectedIds(),
+  };
+}
+
+function sweepRange() {
+  const num = (id, dflt) => {
+    const v = Number($(id).value);
+    return Number.isFinite(v) && v > 0 ? v : dflt;
+  };
+  const from = num('#in-sweep-from', 0.8);
+  const to = Math.max(from, num('#in-sweep-to', 1.3));
+  return { from, to, step: Math.max(0.005, num('#in-sweep-step', 0.025)) };
+}
+
+$('#btn-sweep').addEventListener('click', () => {
+  if (S_SWEEP.running) { S_SWEEP.cancel = true; return; }
+  runSweep();
+});
+
+for (const id of ['#in-sweep-from', '#in-sweep-to', '#in-sweep-step']) {
+  $(id).addEventListener('change', () => {
+    const r = sweepRange();
+    $('#sweep-info').textContent = `${scaleSteps(r.from, r.to, r.step).length} scales to measure. `
+      + 'Each one is a full nest of the whole boat, so a wide sweep takes a moment.';
+  });
+}
+
+function runSweep() {
+  if (!(S._parts || []).length) { flashHint('Nothing to nest yet.'); return; }
+  const range = sweepRange();
+  const total = scaleSteps(range.from, range.to, range.step).length;
+  const it = sweepScales(S.project, sweepOptions(), range);
+
+  S_SWEEP.rows = [];
+  S_SWEEP.running = true;
+  S_SWEEP.cancel = false;
+  $('#btn-sweep').textContent = 'Stop';
+
+  // requestAnimationFrame does not fire in a hidden tab, so a sweep started and
+  // then left would simply stop - with the button still saying "Stop" and no
+  // way to tell it had stalled. Fall back to a timer, which keeps going.
+  const schedule = (fn) => (document.hidden ? setTimeout(fn, 0) : requestAnimationFrame(fn));
+
+  const step = () => {
+    // A few at a time between frames: enough to finish quickly, short enough
+    // that the progress line actually moves and Stop still works.
+    const until = performance.now() + 90;
+    while (performance.now() < until) {
+      const next = it.next();
+      if (next.done || S_SWEEP.cancel) {
+        S_SWEEP.running = false;
+        $('#btn-sweep').textContent = 'Measure';
+        $('#sweep-info').textContent = S_SWEEP.cancel
+          ? `Stopped after ${S_SWEEP.rows.length} of ${total} scales.`
+          : `${S_SWEEP.rows.length} scales measured, each a full nest of the whole boat.`;
+        renderSweep(S_SWEEP.cancel ? 'stopped early' : null);
+        return;
+      }
+      S_SWEEP.rows.push(next.value);
+    }
+    $('#sweep-info').textContent = `Nesting… ${S_SWEEP.rows.length} of ${total}`;
+    renderSweep('working');
+    schedule(step);
+  };
+  schedule(step);
+}
+
+function renderSweep(state) {
+  const rows = S_SWEEP.rows;
+  const out = $('#sweep-out');
+  out.textContent = '';
+  drawSweepChart($('#sweep-chart'), rows);
+  if (!rows.length) {
+    $('#sweep-best').textContent = '';
+    $('#sweep-caveat').textContent = '';
+    return;
+  }
+
+  const unit = S.project.output.unitMode;
+  const front = new Set(frontier(rows).map((r) => r.scale));
+  const now = S.project.output.scale || 1;
+
+  const table = el('table');
+  const head = el('tr');
+  for (const h of ['Scale', 'Length', 'Carries', 'Ply', 'Sheets', 'Used', 'Wasted', ''])
+    head.append(el('th', { text: h }));
+  table.append(head);
+
+  for (const r of rows) {
+    const tr = el('tr');
+    if (r.oversize) tr.classList.add('bad');
+    else {
+      tr.classList.add('pick');
+      if (front.has(r.scale)) tr.classList.add('front');
+    }
+    if (Math.abs(r.scale - now) < 1e-9) tr.classList.add('now');
+    const cells = [
+      `x${r.scale.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}`,
+      formatLength(r.length, unit),
+      // Displacement goes as the cube, so this is the column that says a 0.8
+      // boat is a solo boat. Nothing on the drawing tells you that.
+      `${r.displacement.toFixed(2)}x`,
+      r.ply ? `${r.ply[1]}` : '—',
+      String(r.sheets),
+      `${(r.utilisation * 100).toFixed(0)}%`,
+      `${r.wasteSheets.toFixed(1)} sheets`,
+      r.oversize ? `${r.oversize} part(s) will not fit the stock`
+        : front.has(r.scale) ? 'nothing beats this' : '',
+    ];
+    cells.forEach((c, i) => tr.append(el('td', { text: c,
+      class: i === 7 ? 'why' : '' })));
+    if (r.ply) {
+      tr.title = `Panel thickness works out at ${r.thickness.toFixed(3)}" `
+        + `(${r.k.toFixed(3)}^1.5 of the ${(S.project.output.plankThickness || 0).toFixed(3)}" `
+        + `set on the CAD tab); ${r.ply[1]} is the nearest you can buy. `
+        + `Carries ${r.displacement.toFixed(2)}x the load of the boat at the current scale.`;
+    }
+    if (!r.oversize) tr.addEventListener('click', () => {
+      const was = S.project.output.plankThickness || 0;
+      setScale(r.scale);
+      refreshSections();
+      renderSweep(null);
+      // Changing the scale does NOT change the plank thickness, and it must
+      // not: the setting drives the mould offset, so silently moving it would
+      // silently move every mould. Say what it now wants instead.
+      const wants = r.ply && Math.abs(r.thickness - was) > was * 0.12
+        ? `  This wants ${r.ply[1]} ply (${r.thickness.toFixed(2)}") — set Plank thickness `
+          + `on the CAD tab, or the moulds stay cut for ${formatLength(was, 'fie')}.`
+        : '';
+      flashHint(`Scale set to x${r.scale} — ${formatLength(r.length, unit)}, `
+        + `${r.sheets} sheet(s), carries ${r.displacement.toFixed(2)}x.${wants}`);
+    });
+    table.append(tr);
+  }
+  out.append(table);
+
+  const good = rows.filter((r) => !r.oversize);
+  if (!good.length) { $('#sweep-best').textContent = ''; return; }
+
+  // The one comparison worth leading with: at the sheet count this boat
+  // already costs, how much bigger could it be?
+  const here = good.reduce((best, r) =>
+    (Math.abs(r.scale - now) < Math.abs(best.scale - now) ? r : best), good[0]);
+  const sameMoney = good.filter((r) => r.sheets <= here.sheets)
+    .reduce((big, r) => (r.length > big.length ? r : big), here);
+  const bestUse = good.reduce((b, r) => (r.utilisation > b.utilisation ? r : b), good[0]);
+
+  $('#sweep-best').textContent =
+    (sameMoney.scale !== here.scale
+      ? `At ${here.sheets} sheet(s) — what x${here.scale} already costs — you could build `
+        + `x${sameMoney.scale}, ${formatLength(sameMoney.length, unit)} instead of `
+        + `${formatLength(here.length, unit)}. Same plywood.  `
+      : `x${here.scale} is already the biggest boat that fits in ${here.sheets} sheet(s).  `)
+    + `Least waste overall: x${bestUse.scale} at ${(bestUse.utilisation * 100).toFixed(0)}% of `
+    + `every sheet used, ${formatLength(bestUse.length, unit)} on ${bestUse.sheets}.`
+    + (state === 'working' ? '  (still measuring)' : state ? `  (${state})` : '');
+
+  $('#sweep-caveat').textContent =
+    'Green rows are the ones nothing beats — no other scale gives a boat at least as big for no '
+    + 'more plywood. Click any row to build at that scale.  CARRIES is displacement, which goes '
+    + 'as the CUBE: at x0.8 a two-person boat becomes a solo one, and nothing on the drawing says '
+    + 'so.  PLY is panel thickness by k^1.5, not k — bending stress goes as p.b²/t², and both the '
+    + 'pressure head and the panel span grow with the boat, so thickness has to grow FASTER than '
+    + 'length. Scale a hull geometrically and you under-build it; scale one down and you can '
+    + 'honestly use thinner ply. That is the physics, not a scantling rule — for a boat that '
+    + 'carries people the authority is ISO 12215-5 or equivalent.  Every row was nested at the '
+    + 'plank thickness currently set on the CAD tab, so the sheet counts compare different boats '
+    + 'built from the SAME plywood: as a packing measure that is exact, as a cost comparison '
+    + 'across scales it is not.';
+}
+
+/** Sheets and utilisation against scale — the sawtooth, drawn. */
+function drawSweepChart(cv, rows) {
+  const r = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, r.width || 600), h = Math.max(1, r.height || 190);
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  const c = cv.getContext('2d');
+  c.save(); c.scale(dpr, dpr); c.clearRect(0, 0, w, h);
+  const good = rows.filter((q) => !q.oversize);
+  if (good.length < 2) { c.restore(); return; }
+
+  const pad = { l: 34, r: 40, t: 12, b: 20 };
+  const x0 = Math.min(...good.map((q) => q.scale)), x1 = Math.max(...good.map((q) => q.scale));
+  const maxSheets = Math.max(...good.map((q) => q.sheets));
+  const X = (s) => pad.l + ((s - x0) / Math.max(1e-9, x1 - x0)) * (w - pad.l - pad.r);
+  const Y = (v, max) => h - pad.b - (v / max) * (h - pad.t - pad.b);
+
+  c.strokeStyle = 'rgba(255,255,255,.12)'; c.lineWidth = 1;
+  c.beginPath(); c.moveTo(pad.l, h - pad.b); c.lineTo(w - pad.r, h - pad.b); c.stroke();
+
+  // Sheets as a step: it is an integer, and drawing it as a slope would hide
+  // the only thing on this chart that costs money.
+  c.strokeStyle = '#00c2ff'; c.lineWidth = 1.6; c.beginPath();
+  good.forEach((q, i) => {
+    const x = X(q.scale), y = Y(q.sheets, maxSheets);
+    if (i === 0) c.moveTo(x, y);
+    else { c.lineTo(x, Y(good[i - 1].sheets, maxSheets)); c.lineTo(x, y); }
+  });
+  c.stroke();
+
+  c.strokeStyle = '#7fe0a0'; c.lineWidth = 1.4; c.beginPath();
+  good.forEach((q, i) => {
+    const x = X(q.scale), y = Y(q.utilisation, 1);
+    if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
+  });
+  c.stroke();
+
+  const now = S.project.output.scale || 1;
+  if (now >= x0 && now <= x1) {
+    c.strokeStyle = 'rgba(255,255,255,.45)'; c.setLineDash([3, 3]);
+    c.beginPath(); c.moveTo(X(now), pad.t); c.lineTo(X(now), h - pad.b); c.stroke();
+    c.setLineDash([]);
+  }
+
+  // Legend first, axis numbers below it — the two collide at the top corner
+  // otherwise, and a chart you have to decode is not a chart.
+  c.font = '10px system-ui, sans-serif';
+  c.fillStyle = '#00c2ff'; c.fillText('sheets', 4, pad.t + 1);
+  c.fillStyle = '#7fe0a0'; c.fillText('used', w - pad.r + 5, pad.t + 1);
+  c.fillStyle = 'rgba(255,255,255,.55)';
+  c.fillText(`${maxSheets}`, 4, pad.t + 14);
+  c.fillText('0', 4, h - pad.b + 4);
+  c.fillText('100%', w - pad.r + 5, pad.t + 14);
+  c.fillText(`x${x0}`, pad.l, h - 5);
+  const endLabel = `x${x1}`;
+  c.fillText(endLabel, w - pad.r - c.measureText(endLabel).width, h - 5);
+  c.restore();
+}
+
+// ─── persistence ──────────────────────────────────────────────────────────
+$('#btn-save').addEventListener('click', () =>
+  download(`${slug(S.project.name)}.lofting.json`, JSON.stringify(S.project.toJSON()), 'application/json'));
+
+$('#file-project').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  if (f) loadProjectFile(f);
+  e.target.value = '';
+});
+
+async function loadProjectFile(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    await adoptProject(data);
+  } catch (err) { alert(`Could not load that project: ${err.message}`); }
+}
+
+async function adoptProject(data) {
+  S.project = new Project(data);
+  S.activeViewId = S.project.views[0].id;
+  S.activeCurveId = S.project.curves[0]?.id || null;
+  if (S.project.imageDataUrl) {
+    const loaded = await loadImageUrl(S.project.imageDataUrl);
+    await useImage(loaded, S.project.imageName);
+  } else {
+    S.image = null; S.mask = null;
+    refreshAll();
+  }
+}
+
+/**
+ * Start again with an empty project.
+ *
+ * Everything derived from the old plan has to go, not just the project object:
+ * the image and its ink mask, the parts list the CAD tab caches, the scale
+ * sweep, and any half-finished click flow. Leaving one behind means the new
+ * plan is measured against the old one's state, which is the sort of bug that
+ * shows up three tabs later as numbers that cannot be explained.
+ */
+async function startNewProject() {
+  S_SWEEP.cancel = true;
+  S_SWEEP.running = false;
+  S_SWEEP.rows = [];
+  S.image = null;
+  S.mask = null;
+  S.maskCanvas = null;
+  S._parts = [];
+  S.hover = null;
+  S.drag = null;
+  S.cursor = null;
+  S.snapPreview = null;
+  S.pendingCalib = null;
+  S.measure = null;
+  S.stationFit = null;
+  S.needsFit = false;
+  S.viewport.scale = 1;
+  S.viewport.tx = 0;
+  S.viewport.ty = 0;
+  // Cleared before the new project can autosave over it, so a reload during
+  // the gap comes back empty rather than to the boat you just discarded.
+  try { localStorage.removeItem(AUTOSAVE_KEY); } catch { /* nothing else to do */ }
+  await adoptProject(undefined);
+  if ($('#sweep-out')) { renderSweep(null); $('#sweep-info').textContent = ''; }
+  $('#btn-sweep').textContent = 'Measure';
+  showTab('guide');
+}
+
+$('#btn-new').addEventListener('click', async () => {
+  const p = S.project;
+  const has = [
+    S.image ? 'the plan image' : null,
+    p.curves.length ? `${p.curves.length} traced curve${p.curves.length === 1 ? '' : 's'}` : null,
+    p.stations.length ? `${p.stations.length} station${p.stations.length === 1 ? '' : 's'}` : null,
+  ].filter(Boolean);
+
+  // Discarding a traced plan is not recoverable - the autosave is the only copy
+  // unless it was exported - so it is worth naming exactly what goes.
+  if (has.length && !window.confirm(
+    `Start a new project?\n\nThis discards ${has.join(', ')}, and cannot be undone. `
+    + `Use "Save project" first if you want to keep it.`)) return;
+
+  await startNewProject();
+  flashHint('New project — drop a plan image to start.');
+});
+
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const json = S.project.toJSON();
+    try { localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(json)); }
+    catch {
+      // Big scans blow the quota. Keep the work, drop the image.
+      try { localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ ...json, imageDataUrl: null })); }
+      catch { /* nothing more we can do; Save project still works */ }
+    }
+  }, 600);
+}
+
+// ─── guide ────────────────────────────────────────────────────────────────
+const MARK = { done: '\u2713', todo: '\u25cb', partial: '\u2022', warn: '!', optional: '\u25cb' };
+
+function showTab(name) {
+  const b = [...document.querySelectorAll('#tabs button')].find((x) => x.dataset.tab === name);
+  if (b) b.click();
+}
+
+function renderGuide() {
+  const g = buildGuide(S.project, { hasImage: !!S.image });
+
+  const pct = Math.round((g.doneCount / g.total) * 100);
+  const prog = $('#guide-progress');
+  prog.textContent = '';
+  prog.append(el('div', { class: 'progress' },
+    el('div', { class: 'bar' }, el('i', { style: `width:${pct}%` })),
+    el('span', { class: 'n', text: `${g.doneCount}/${g.total}` }),
+    el('span', { class: 'n', text: `build ${BUILD}`,
+                 title: 'If this is not the newest build, hard-reload: browsers cache modules.' })));
+
+  const host = $('#guide-list');
+  host.textContent = '';
+  for (const step of g.steps) {  // eslint-disable-line no-restricted-syntax
+    const card = el('div', {
+      class: `gstep${step.id === g.nextId ? ' next' : ''}`,
+      onclick: () => {
+        if (step.viewId) { S.activeViewId = step.viewId; refreshAll(); }
+        showTab(step.tab);
+      },
+    });
+    card.append(el('span', { class: `dot ${step.state}`, text: MARK[step.state] || '' }));
+    const body = el('div', { class: 'body' },
+      el('div', { class: 't', text: `${step.n}. ${step.title}` }));
+    if (step.detail) body.append(el('div', { class: 'd', text: step.detail }));
+    if (step.items && step.items.length) {
+      body.append(el('ul', {}, step.items.map((it) => el('li', { class: it.state },
+        el('span', { class: 'mark', text: MARK[it.state] || '' }),
+        el('span', {},
+          el('b', { text: it.label }),
+          it.detail ? document.createTextNode(` — ${it.detail}`) : null,
+          it.need === 'optional' ? document.createTextNode('  (optional)') : null,
+          it.need === 'recommended' && it.state !== 'done'
+            ? document.createTextNode('  (recommended)') : null,
+          it.hint && it.state !== 'done' ? el('div', { class: 'd', text: it.hint }) : null)))));
+    }
+    card.append(body);
+    host.append(card);
+  }
+}
+
+// ─── panel plumbing ───────────────────────────────────────────────────────
+$('#tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.dataset.tab !== b.dataset.tab; });
+  if (b.dataset.tab === 'guide') renderGuide();
+  if (b.dataset.tab === 'table') refreshTable();
+  if (b.dataset.tab === 'sections') refreshSections();
+});
+
+$('#in-name').addEventListener('input', (e) => { S.project.name = e.target.value; scheduleSave(); });
+$('#in-threshold').addEventListener('input', (e) => {
+  S.project.mask.threshold = Number(e.target.value);
+  $('#out-threshold').value = e.target.value;
+  rebuildMask(); scheduleSave();
+});
+$('#in-adaptive').addEventListener('change', (e) => {
+  S.project.mask.adaptive = e.target.checked; rebuildMask(); scheduleSave();
+});
+$('#in-showmask').addEventListener('change', (e) => {
+  S.showMask = e.target.checked;
+  S.maskCanvas = S.showMask && S.mask ? maskToCanvas(S.mask) : null;
+  draw();
+});
+$('#in-snap').addEventListener('change', (e) => { S.project.snap.enabled = e.target.checked; scheduleSave(); });
+$('#in-snapradius').addEventListener('input', (e) => {
+  S.project.snap.radius = Number(e.target.value);
+  $('#out-snapradius').value = `${e.target.value} px`;
+  scheduleSave();
+});
+$('#btn-fit').addEventListener('click', () => tryFit());
+
+function updateReadout(imgPt) {
+  const view = S.project.view(S.activeViewId);
+  const cal = view?.calibration;
+  const mode = S.project.output.unitMode;
+  const lines = [];
+  if (cal?.ready && imgPt) {
+    const [x, y] = cal.toReal(imgPt);
+    const sc = S.project.output.scale;
+    lines.push(`stn ${formatLength(x * sc, mode).padStart(9)}   ${VIEW_TYPES[view.type].measure.split(' ')[0].toLowerCase()} ${formatLength(y * sc, mode).padStart(9)}`);
+  } else if (imgPt) {
+    lines.push(`px ${imgPt[0].toFixed(0)}, ${imgPt[1].toFixed(0)} — view not calibrated`);
+  }
+  if (S.measure?.from && (S.measure.to || S.cursor)) {
+    const b = S.measure.to || S.viewport.toImage(S.cursor);
+    const dpx = dist(S.measure.from, b);
+    const real = cal?.ready ? ` = ${formatLength(dpx / cal.sx * S.project.output.scale, mode)}` : '';
+    lines.push(`measure ${dpx.toFixed(1)} px${real}`);
+  }
+  lines.push(`zoom ${(S.viewport.scale * 100).toFixed(0)}%`);
+  $('#readout').textContent = lines.join('\n');
+}
+
+let hintTimer = null;
+function flashHint(msg) {
+  clearTimeout(hintTimer);
+  $('#hint').textContent = msg;
+  hintTimer = setTimeout(updateHint, 3200);
+}
+
+function updateHint() {
+  clearTimeout(hintTimer);
+  const h = $('#hint');
+  if (S.pendingCalib) {
+    if (S.pendingCalib.field === '__fit' && S.stationFit) {
+      const f = S.stationFit;
+      h.textContent = f.first
+        ? `Now click the drawn line for station ${f.to.name} — the far end. Esc to cancel.`
+        : `Click the drawn line for station ${f.from.name}, then station ${f.to.name}. `
+          + `Zoom in first. Esc to cancel.`;
+      return;
+    }
+    const field = { origin: 'the origin — where the axis meets station 0',
+                    xRef: 'a point further along the axis',
+                    __datum: 'the line that should read zero — the true baseline',
+                    yRef: 'a point at a known height across the axis' }[S.pendingCalib.field];
+    h.textContent = `Click ${field}. Esc to cancel.`;
+    return;
+  }
+  if (!S.image) { h.textContent = ''; return; }
+  const view = S.project.view(S.activeViewId);
+  const cal = view.calibration;
+  if (!cal.ready) {
+    h.textContent = (cal.origin && cal.xRef && !Number.isFinite(cal.xRefDist))
+      ? `Almost — on the Setup tab, type how far apart your two "${view.name}" points are.`
+      : `Calibrate "${view.name}" on the Setup tab — that is what turns pixels into inches.`;
+    return;
+  }
+  if (!S.project.stations.length) { h.textContent = 'Set the stations, either from the dimension chain or with the Station tool.'; return; }
+  if (!S.project.curvesFor(view.id).length) { h.textContent = 'Add a curve on the Curves tab, then trace it.'; return; }
+  if (S.tool === 'measure') { h.textContent = 'Click two points to measure between them — a good way to check the calibration against a printed dimension.'; return; }
+  h.textContent = '';
+}
+
+function refreshAll() {
+  $('#in-name').value = S.project.name;
+  $('#in-threshold').value = S.project.mask.threshold;
+  $('#out-threshold').value = S.project.mask.threshold;
+  $('#in-adaptive').checked = S.project.mask.adaptive;
+  $('#in-snap').checked = S.project.snap.enabled;
+  $('#in-snapradius').value = S.project.snap.radius;
+  $('#out-snapradius').value = `${S.project.snap.radius} px`;
+  $('#in-chain').value = S.project.spacingChain;
+  $('#in-unitmode').value = S.project.output.unitMode;
+  $('#in-scale').value = String(S.project.output.scale);
+  $('#in-extrap').value = formatLength(S.project.output.extrapolate, 'fie');
+  $('#in-mirror').checked = !!S.project.output.mirrorSections;
+  $('#in-plank').value = formatLength(S.project.output.plankThickness || 0, 'fie');
+  $('#in-dxfunits').value = S.project.output.dxfUnits || 'in';
+  $('#in-bottomstrakes').value = S.project.output.bottomStrakes || 1;
+  $('#in-sidestrakes').value = S.project.output.sideStrakes || 1;
+  $('#in-lap').value = formatLength(S.project.output.lap || 0, 'fie');
+  $('#in-lapedge').value = S.project.output.lapEdge || 'upper';
+  $('#in-sheetlen').value = formatLength(S.project.output.sheetLength || 96, 'fie');
+  $('#in-sheetwid').value = formatLength(S.project.output.sheetWidth || 48, 'fie');
+  $('#in-rotations').value = String(S.project.output.rotations ?? 4);
+  $('#in-backbone').value = formatLength(S.project.output.backboneThickness ?? 0.75, 'fie');
+  $('#in-setupheight').value = Number.isFinite(S.project.output.setupHeight)
+    ? formatLength(S.project.output.setupHeight, 'fie') : '';
+  $('#in-loftgrid').value = formatLength(S.project.output.loftGrid || 6, 'fie');
+  $('#in-paper').value = S.project.output.paper || 'letter';
+  // Toggled, not just hidden: loading a project that carries no image, or
+  // starting a new one, has to bring the drop target back.
+  $('#dropzone').classList.toggle('hide', !!S.image);
+  $('#image-info').textContent = S.image
+    ? `${S.project.imageName || 'image'} — ${S.image.naturalWidth} x ${S.image.naturalHeight} px`
+    : 'No image loaded.';
+
+  // view picker
+  const sel = $('#in-activeview');
+  sel.textContent = '';
+  for (const v of S.project.views) sel.append(el('option', { value: v.id, text: v.name }));
+  sel.value = S.activeViewId;
+  $('#curve-measure').textContent =
+    `Curves here read as: ${VIEW_TYPES[S.project.view(S.activeViewId).type].measure}.`;
+
+  // Suggestions for the active view, offered but never enforced.
+  const list = $('#preset-names');
+  const suggestions = CURVE_PRESETS[S.project.view(S.activeViewId).type];
+  list.textContent = '';
+  for (const n of suggestions) list.append(el('option', { value: n }));
+  const preset = $('#in-preset');
+  if (!preset.value || suggestions.every((n) => n !== preset.value)) {
+    const taken = new Set(S.project.curvesFor(S.activeViewId).map((c) => curveKey(c.name)));
+    preset.value = suggestions.find((n) => !taken.has(curveKey(n))) || suggestions[0];
+  }
+
+  if (!S.activeCurveId || !S.project.curves.find((c) => c.id === S.activeCurveId && c.viewId === S.activeViewId)) {
+    S.activeCurveId = S.project.curvesFor(S.activeViewId)[0]?.id || null;
+  }
+  renderViewList(); renderCurveList(); renderCurveDetail(); syncStationText(); refreshTable();
+  renderGuide(); updateHint(); draw();
+}
+
+// unit-mode dropdown
+for (const m of UNIT_MODES) {
+  $('#in-unitmode').append(el('option', { value: m.id, text: `${m.label}  (${m.hint})` }));
+}
+$('#in-unitmode').addEventListener('change', (e) => {
+  S.project.output.unitMode = e.target.value;
+  syncStationText(); refreshTable(); scheduleSave();
+});
+
+// Covers window resizing, the side panel changing width, and the first layout
+// pass after the page opens - which is when a pending fit gets applied.
+new ResizeObserver(() => {
+  if (S.needsFit) tryFit();
+  else draw();
+}).observe(canvas);
+
+// Deliberate scripting hook: lets the project be driven from the console or a
+// test harness without going through the pointer events.
+window.lofting = {
+  get state() { return S; },
+  refresh: refreshAll,
+  draw,
+  buildTable: () => buildTable(S.project),
+  toCSV: () => toCSV(S.project, buildTable(S.project)),
+  toJSON: () => toJSONExport(S.project, buildTable(S.project)),
+};
+
+// ─── boot ─────────────────────────────────────────────────────────────────
+(async function boot() {
+  setTool('pan');
+  const saved = localStorage.getItem(AUTOSAVE_KEY);
+  if (saved) {
+    try { await adoptProject(JSON.parse(saved)); }
+    catch { refreshAll(); }
+  } else {
+    refreshAll();
+  }
+  // Land on Setup when there is work in progress; the guide is for starting out.
+  if (S.image) showTab('setup');
+  draw();
+})();

@@ -1,0 +1,881 @@
+# Lofting
+
+Turn a scanned or photographed boat lines plan into a **table of offsets** you can
+scale to any size.
+
+Open `index.html` in a browser. No build step, no install, no server needed —
+it's plain ES modules and a canvas. Nothing leaves your machine.
+
+---
+
+## What it does
+
+You drop in an image of a lines plan, tell it where the baseline and centreline
+are, tell it where the stations are, and trace the curves. It gives you back the
+numbers a boatbuilder actually wants:
+
+- **Heights above baseline** at each station — sheer, chine, keel/rabbet…
+- **Half-breadths from the centreline** at each station — sheer, chine, each waterline…
+
+…in feet-inches-eighths (`1-9-2`), decimal inches, feet & inches, or millimetres,
+at any scale you like. Export as CSV or JSON.
+
+### If the station lines drift
+
+Station lines that sit right at one end and drift further off toward the other
+mean the **scale** is slightly wrong — the origin is fine, so the error grows
+with distance. A 2% error is 23px at the far end of a fourteen-foot hull.
+
+Don't re-guess the distance. Press **Fit scale to stations…** on the calibration
+card and click the two drawn station lines the app is trying to hit. It solves
+for the scale that puts them exactly there, keeping the axis direction and its
+fit to the baseline ink, which are more accurate than two fresh clicks.
+
+### Check it before you trace
+## The Guide tab
+
+Reads your actual project and tells you what's still missing — a checklist, not
+a manual. Click any step to jump there. It knows the requirements that fail
+quietly: a keel curve missing (sections have no bottom, and planking can't tell
+bottom from side), a curve named differently in the two views (silently
+contributes nothing), the two views disagreeing on scale.
+
+**The short version:** trace *every* line in the half-breadth plan — sheer,
+chine and each waterline — and *sheer, chine and keel/rabbet* in the profile.
+Use the preset names.
+
+## The workflow
+
+0. **Check the Guide tab** at any point to see what's left.
+1. **Open a plan image.** Drag it onto the window, or use *Open plan image*.
+2. **Calibrate a view** (Setup tab). Click the origin — where the baseline meets
+   station 0 — then a point further along the baseline, and type in the distance
+   between them straight off the plan (`14-4-0`). Repeat for the half-breadth view
+   using its centreline. See *Calibration* below; this step sets the accuracy of
+   everything downstream.
+3. **Set the stations** (Stations tab). Type the dimension chain the way it's
+   printed on the plan — `2-0-0, 1-8-0 x6, 1-7-0, 0-9-0` — and press *Generate*.
+   Or place them by hand with the Station tool.
+4. **Trace the curves** (Curves tab). Add a curve, pick the Trace tool, and click
+   along it. Clicks snap onto the line work, so you only have to be close.
+5. **Read the table** (Table tab). Set your units and scale, then copy or export.
+
+Keys: `V` pan · `T` trace · `S` station · `M` measure · `F` fit · `⌘Z` undo ·
+scroll to zoom · shift-drag or middle-drag to pan.
+
+## Calibration is the thing that matters
+
+Every measurement is taken relative to the axis you calibrate, so the axis is a
+long lever: two clicks three pixels out at either end of a 1200px baseline is a
+**quarter of an inch of error at the far end of a fourteen-foot hull**, applied
+to every number in the table.
+
+So the app doesn't trust your two clicks. It samples along the line between them,
+finds the ink across the stroke at each sample, and fits a line to those — a
+Theil-Sen median-of-slopes fit, because the axis is crossed by every station line
+and those crossings would wreck a least-squares fit. Your clicks only have to be
+close enough to identify *which* line you meant.
+
+Two consequences worth knowing:
+
+- **Calibrating rotation is free deskewing.** The baseline you click *defines*
+  level, so a crooked scan needs no straightening. Measured on a sheet rotated
+  1.5°, the fit recovers the angle to within 0.005°.
+- **Use the Measure tool to check your work.** Measure between two points whose
+  distance is printed on the plan. If it doesn't read what the plan says, the
+  calibration is off and every offset is off with it.
+
+## How accurate is it?
+
+There's a synthetic plan in `sample/` drawn from known equations — deliberately
+rotated 1.5°, with the true offsets in `sample/ground-truth.md`. Tracing it with
+every click jittered ±3px gives:
+
+| | error |
+|---|---|
+| median | 0.062″ |
+| 90th percentile | 0.254″ |
+| worst | 0.306″ |
+
+Comfortably inside the ±1/8″ that a table of offsets is normally read to. Two
+things drive the remaining error:
+
+- **How densely you trace.** Error is zero at your control points and grows
+  between them. About one point per station holds better than 1/32″; one point
+  per *two* stations is only good to about 1/8″. The app warns when a curve is
+  traced too sparsely for the number of stations it spans.
+- **How carefully you click.** Zoom in for the calibration points especially.
+
+## Notation
+
+Feet-inches-eighths is read and written throughout: `1-9-2` is 1 ft 9 in 2/8 in.
+A trailing `+` or `-` nudges by a sixteenth, so `1-9-2+` is 21.3125″. You can also
+type `21.25`, `450mm`, `3ft`, or `1' 9 1/4"` into any length field.
+
+## Things to know about the table
+
+- **`~` means extrapolated.** A trace rarely stops exactly on the end stations.
+  Within the distance set by *Reach past a traced end*, the curve's own end slope
+  is carried out to the station. Those cells are marked in the table and flagged
+  in the JSON export, so an extrapolated number is never mistaken for a measured
+  one. Set it to `0-0-0` to switch this off.
+- **Two values in a cell** (`a / b`) means the curve crosses that station twice —
+  a stem or a tucked transom. It reports both rather than guessing.
+- **`—`** means the curve doesn't reach that station at all. That's usually
+  fine: a waterline dies where the hull narrows, a chine runs into the stem, a
+  transom exists only at one end. Running out at the *ends* is what these curves
+  do and isn't flagged. A hole in the *middle* of a traced curve is, because
+  that's a stretch someone forgot.
+
+## Refine to ink (↧)
+
+Pulls control points that missed the line onto it. It's most useful if you traced
+with snapping off, or after changing the ink threshold. Measured on the sample
+plan, refining an unsnapped trace cut median error from 0.19″ to 0.07″; refining
+an *already snapped* trace made it slightly worse, so points already sitting on
+ink are left alone. Undoable either way.
+
+## CAD export — sections, molds, backbone
+
+The **CAD tab** derives body-plan sections at every station and writes them out
+for CAD/CAM. Nothing new to trace: it cross-references the two views you already
+have, the same way a draftsman derives the body plan.
+
+- an **edge** curve (sheer, chine, keel) is traced in *both* views, so at a
+  given station you have its half-breadth and its height — that's a point.
+- a **waterline** curve is traced only in the half-breadth view, but it sits at
+  a known height by definition. `W.L. 18` at station 4 is a point at (the
+  half-breadth you traced, 18" up).
+
+So the more waterlines you trace in the plan view, the more shape your sections
+carry. With just sheer/chine/keel you get a clean three-point hard-chine section,
+which for a chined hull is the whole story anyway.
+
+The preview draws every section overlaid on one centreline. A fair hull nests
+neatly; a mis-traced station jumps straight out at you.
+
+### Full-size lofting sheets
+
+The most useful output if you'd rather mark and cut by hand: the whole set of
+lines drawn **1:1** on 4×8 stock, to etch or take to a print shop. Everything on
+it is a line to *mark* — nothing to cut.
+
+Two problems have to be solved to get a sixteen-foot boat onto eight-foot stock,
+and they're the same two a draftsman solves on paper:
+
+- **Long curves are split at station lines and stacked.** Splitting on a station
+  means every segment begins and ends on a line you can register against when
+  you step from one to the next.
+- **Each segment is drawn above its own datum**, not the true baseline. A sheer
+  running three feet up only *varies* by a few inches, so it needs a few inches
+  of sheet — as long as the datum is written on the drawing, which it is:
+  `SHEER stations 0-3  datum = baseline + 2-2-0  grid 0-1-0`.
+
+The body plan goes on full (mirrored about the centreline) whenever the beam
+fits the sheet, and falls back to half sections when it doesn't. Grid spacing
+adapts per band — a fixed 6″ grid draws no lines at all on a curve that rises
+three inches, which is exactly when you want something to measure against.
+
+Layers are `CURVE` (spring a batten through these), `STATION` (station lines,
+plus baseline and centreline on the body plan), `GRID`, `TEXT`, `SHEET`. Etch
+`CURVE` and `STATION` darkest.
+
+**Check the scale before trusting it.** Measure a station spacing on the etched
+or printed sheet — anything that rescales the drawing throws every offset out,
+and the README states the first bay's exact length so you can check it.
+
+### How many waterlines do you need?
+
+Depends on the hull, and it's worth understanding rather than following a rule.
+
+- **Hard chine** — the section is keel → chine → sheer, and between those points
+  the panels are *straight* (that's what makes them developable). Those three
+  curves already give you the complete section. Waterlines don't add shape, they
+  **verify** it: with a couple traced, the girth-vs-chord check can confirm your
+  panels really are flat in section. One or two is plenty.
+- **Round bilge** — nothing tells you the curve between keel and sheer except
+  waterlines. Trace every one the plan gives you.
+
+Zero waterlines still produces a working table, sections and molds — the app
+just warns that your sections are only two or three points and can't check
+whether the bottom is truly flat.
+
+### Waterlines the plan didn't label helpfully
+
+Names are only a *suggestion* of the height. `W.L. 18`, `18 WL`, `12" W.L.`,
+`Waterline 24`, `W.L. 1'-6"` and `WL 1-6-0` all parse — that last one used to be
+read as **1 inch** instead of 18, which is the sort of error nobody spots in a
+finished table.
+
+But plenty of plans letter their waterlines (`A`, `B`, `C`) or use `LWL`/`DWL`,
+where the name carries no height at all. So select the curve and type the height
+into its settings — an explicit value always beats the name. The same field in
+the profile view sets a **buttock's** half-breadth off the centreline, which is
+the mirror-image idea and works the same way.
+
+### Tracing on the wrong drawing
+
+A lines plan holds several drawings on one sheet — the lines, the half-breadth
+plan, an outboard profile, a construction section. It is easy to trace a curve
+on the wrong one, and the numbers that come out look plausible until they don't.
+
+Three checks catch it:
+
+- **Same line, twice.** Two curves in different views running within a few
+  pixels of each other on the sheet are one line traced twice.
+- **Wrong side.** A curve nearer the other view's axis than its own.
+- **Wrong drawing entirely.** The one that matters most, because a curve traced
+  on a *third* drawing is far from both calibrated axes and the first two checks
+  can't see it. The boat's own length is the yardstick: hull offsets run maybe a
+  third of it, never two thirds. A keel reading 156″ off the baseline on a 192″
+  hull is a different drawing, and it says so by name.
+
+That last check deliberately measures against the hull length rather than
+against the other curves. Comparing curves to their neighbours fails exactly
+when it matters most — with three of five curves on the wrong drawing, they
+become the norm.
+
+### Guard rails while tracing
+
+Each curve row carries a badge saying how it relates to the rest:
+
+| badge | meaning |
+|---|---|
+| `linked` | paired with the same-named curve in the other view — what you want |
+| `centreline` | a keel/rabbet: sits on the centreline, so it needs no partner |
+| `profile only` | a stem or transom: shows in the table and on the loft sheet, adds no section point |
+| `@ 1-6-0` | a waterline; carries its own height |
+| `no height` | a half-breadth curve with nothing to give it a height |
+| `duplicate` | another curve here has this name, so this one is discarded |
+| `same line!` | this and a curve in the other view are the same line on the paper |
+
+That last one is the important one. The commonest way to get a plan wrong is to
+select the half-breadth view and then trace the *profile's* sheer: the clicks
+land, the points snap, and the numbers come out looking like plausible
+half-breadths. Two checks catch it — one compares distance from each view's
+axis, and one compares the curves directly, since two curves running within a
+few pixels of each other on the sheet are one line traced twice, not two views
+of one edge.
+
+Adding a curve whose name is already in the view selects that curve rather than
+making a second one, because curves are keyed by name and a second would
+silently shadow the first.
+
+### The backbone — keel and stem
+
+The keel of a flat-bottomed skiff is flat athwartships and still **curves fore
+and aft**, and that rocker is the whole shape of the timber. It lies in the
+centreplane, so the profile view shows it true — no expansion needed, unlike the
+transom.
+
+But a traced line is not a machinable shape. Give it a **backbone thickness** and
+it becomes one: the traced curve as one edge, the same curve offset into the hull
+as the other. Long keels are split at stations to fit the stock, with every
+station marked so the pieces line up end to end. The stem gets the same
+treatment, including when it lives inside a single bay.
+
+They appear as parts, so they nest, preview and export with everything else.
+
+### Setting up on a strongback
+
+Building upside down, the boat's baseline becomes a horizontal plane at some
+height above the strongback, and a point at height *z* sits at *(H − z)* above
+it. So the moulds do **not** all stand the same height — and inverted, the SHEER
+is a mould's lowest edge, not the keel.
+
+The **strongback setup** table gives, per station: sheer, keel, mould depth, and
+the **leg length** from the strongback up to that mould's lowest edge. The setup
+height is chosen to clear the deepest mould unless you set one, and a height that
+would bury a mould is refused rather than silently used.
+
+The same figures are printed **on each mould** — station, sheer, keel, leg — at
+full size in the DXF and scaled with the drawing in the PDF, so the shape and its
+setup height never get separated.
+
+### The transom
+
+A raked transom is **foreshortened in every view on the plan** — the body plan
+squashes it transversely, the half-breadth plan squashes it horizontally. Cut to
+either and it comes out short, which is the trap: both drawings look like the
+shape you want.
+
+**Trace one line: the transom in the PROFILE view.** That is all it needs.
+
+A transom is a station like any other — it just leans, and it closes the end of
+the boat instead of standing in the middle of it. So its shape is derived the
+same way a section is, by cross-referencing the two views you already traced:
+
+- a **waterline** sits at a known height, so it meets the transom at one point on
+  the transom line, and the plan view gives the half-breadth there
+- an **edge curve** — sheer, chine — meets the transom where its own profile
+  *crosses* the transom line, and again the plan gives the half-breadth
+- the **keel** meets it on the centreline, so its half-breadth is zero
+
+That matters practically. On the half-breadth plan the transom is a short curve
+crossing every other line on the sheet, and it is the single hardest thing there
+to trace cleanly. Deriving it is both less work and more reliable — a wandering
+trace is a transom of the wrong width with nothing to reveal it.
+
+Every traced line stops where the pen stopped, so each is carried a couple of
+inches past both ends along its own slope before crossing. Without that a sheer
+whose aft end lands a tenth of an inch below the top of the transom line never
+crosses it, and the transom quietly loses its top corner.
+
+Tracing it in the plan view as well still works and takes precedence, so older
+projects are unchanged. The part reports which way it was worked out.
+
+The expansion itself is the draftsman's method: distance up the transom *face*
+is an arc length, not a height, so half-breadth is plotted against arc length
+rather than against height. It appears as a part called **Transom (expanded)**
+with a note saying how much taller than the drawing it really is — on a 20° rake
+about 6%, an inch and a half on a two-foot transom.
+
+**No transom line means no transom.** That is what a double-ender looks like,
+and it needs no setting to say so — the absence is the answer. Tracing one in
+the plan view *only* is the one combination that gives nothing, and the Guide
+says so, because it is the profile line that places the transom at all.
+
+The **stem needs no expansion**: it lies in the centreplane, so the profile view
+already shows it true.
+
+### Multi-chine lapstrake: the landings are given, not chosen
+
+On a multi-chine hull the plan already draws the plank edges — the section is a
+polygon, not a curve. So the landings are **given**, and dividing by girth
+instead would invent landings the designer didn't draw: real plank widths are
+deliberately uneven, wide at the garboard and sheerstrake, narrow round the turn
+of the bilge.
+
+The hull is therefore split at **every landing**, and each region between them
+is one plank. Girth division still earns its place *inside* a region — a
+round-bilge hull where nothing marks the landings, or a plywood side you choose
+to make in two pieces. Landings say where you **must** split; the strake counts
+say where you **may** split further.
+
+**A landing is not always called a chine.** WoodenBoat Plan 102 (the Shellback
+Dinghy) labels its lines `SHEER`, `2nd LAP`, `1st LAP`, `BOTTOM`. So the name
+test covers chine, knuckle, lap and land — with word boundaries, because
+"overlap" is not a land and "garboard" names a *plank* rather than the line
+between two. And because no rule will ever cover every plan, each curve carries
+a **Plank edge** checkbox that beats the name, exactly as `plane` beats the name
+for a waterline's height. That Shellback bottom edge is a land the garboard laps
+onto, and nothing about the word "BOTTOM" says so.
+
+### When the line you clicked isn't the datum you meant
+
+A lines plan stacks its views down one sheet, and the handiest long horizontal
+line to click is often not the baseline — it might be the bottom of the drawing
+*below*, feet away. The axis **direction** is right either way, since those lines
+are parallel; only its position is wrong.
+
+So each view carries a **datum offset**, set by clicking the line that should
+read zero rather than by typing a number — the number being the thing nobody
+knows. It costs nothing to fix and doesn't disturb the careful part of the
+calibration.
+
+The shapes are unaffected either way: every height shifts together, so the
+moulds and panels come out identical. What breaks is everything that uses a
+height as an **absolute** — the strongback setup, and the offsets table if you
+want it to match the plan's printed one. On the sample Pooduck the axis was
+clicked at the bottom of the half-breadth plan, about 4′5″ low, and the
+strongback height came out as **7′6″** instead of 3′0″.
+
+**Waterlines are the only thing that can catch this**, and it's worth
+understanding why: a waterline's height comes from its *name* (`W.L. 18` is 18″
+above the baseline, by definition), while every edge curve's height comes from
+the profile view. Get the datum wrong and those two are measured from different
+places. So a waterline landing outside the hull's own height range at a station
+is reported, naming the waterline and pointing at the datum setting. A hull with
+no waterlines traced has nothing to notice with — which is exactly the sample
+Pooduck's situation.
+
+### Which line to click
+
+A lines plan stacks its views down one sheet and there are several long
+horizontal lines on it. Only one is each view's datum, and picking the wrong one
+is the error that hides best — the sections stay smooth, the panels develop, the
+moulds look like moulds.
+
+So each view's card says what to look for, in plan terms:
+
+- **Profile → the BASELINE.** The straight horizontal line the hull's heights
+  are measured up from — usually just under the keel, often labelled `BASE LINE`
+  or `W.L. 0`.
+- **Half-breadth → the CENTRELINE.** The straight line every curve converges
+  into at the bow. Not the edge of the drawing, and *not* the profile's
+  baseline.
+
+The optional third step is easily confused with this and is **not** the same
+thing: a point at a known height corrects a scan stretched more one way than
+the other. It sets the vertical *scale*, not the datum.
+
+### The bow has to come to a point
+
+A hull with a stem closes on the centreline: every curve in the half-breadth
+plan runs into it, and their forward ends go to **zero**. If instead they all
+stop at the same non-zero half-breadth, the centreline was clicked off to one
+side and every half-breadth on the plan is out by that amount — which also
+makes the beam wrong by *twice* it.
+
+Nothing else notices. The sections stay smooth, the panels develop, the moulds
+look like moulds. What gives it away is the bow refusing to come to a point.
+
+So it is checked: given a stem in the profile (so the plan says there *is* a
+pointed end), the forward ends of the half-breadth curves must converge on
+zero. A tight cluster away from zero is reported with the offset to type in. A
+*spread* of end breadths — sheer wide, chine narrow — is a blunt bow and is left
+alone, and a boat with no stem traced is never accused.
+
+On the sample Pooduck the four curves ended at 6.06″, 6.04″, 6.10″ and 5.97″:
+a 6″ centreline error that made the bottom panel finish 6″ wide instead of at a
+point, and the beam read 5′5″ instead of 4′5″.
+
+### Timbers on the hull, as against the hull
+
+An external keel, a skeg, a shoe — these are drawn on the profile like every
+other line, but they are wood fastened to the *outside* of the hull. Left as
+hull surface, the line drags every section down to itself: the moulds come out
+as deep as the keel, and the bottom panel gets developed around a shape that
+is not part of the boat.
+
+So a curve carries a **Structure** flag. Ticked, it drops out of the sections
+and becomes a part in its own right.
+
+And because both lines are drawn — the *outside* of the timber, and the hull
+line it lands on — the timber is simply **the region between them**. That beats
+offsetting one curve by a thickness, because a real keel is not a constant
+thickness: it is deep amidships and runs out at the ends, and that taper is on
+the plan. Take the shape from the two lines and the taper comes for free; assume
+a thickness and you throw it away.
+
+The thickness parameter still applies to a centreline timber whose outside
+*isn't* drawn, so nothing that already worked changes.
+
+### Butt joints are staggered where they can be
+
+Plywood comes in 8 ft sheets and planks are longer, so they join — and joints
+that line up across neighbouring planks make one continuous seam across the
+hull, a hinge exactly where a glued shell should be stiffest. Boatbuilding
+practice is to stagger them by two frames or more.
+
+So the splitter picks, among the stations that keep the piece count the same,
+the one furthest from a join in the plank below. Staggering is worth having but
+**not at the price of another sheet**, so it never spends an extra piece to get
+it.
+
+Which means sometimes it can't. A hull whose planks only just need two pieces
+has exactly one station within reach of both ends, and no cleverness changes
+that — the sample Pooduck is 155″ on 92″ of usable stock, and station 2 is the
+only candidate. That gets reported rather than shipped quietly, with the remedy
+that actually solves it: **scarf the joins** (8:1, as strong as the plank, so
+lining up stops mattering), or accept the extra piece and cut them by hand.
+
+### Naming the planks
+
+With one landing the regions are `bottom` and `side`, which is what a builder
+calls them. With more, numbering them `strake 1`, `strake 2` is no help at all
+when you are holding a panel and want to know whether it is the bottom.
+
+So each plank takes the name of the line it reaches **up to** — the plank
+bounded by the line called `Bottom` *is* the bottom, which is exactly what that
+line means. The part's note carries both bounds in the plan's own words:
+`Keel / rabbet to Bottom; stations TRANSOM–2`.
+
+### Two assembly drawings, answering different questions
+
+**Assembly diagram** — the hull regions drawn on the plan. *Where on the boat
+is this piece?*
+
+**How the pieces go together** — every cut piece drawn in its assembly
+relationship: strakes stacked keel upward in the order they are hung, each
+plank's pieces laid end to end in station order (aft on the left), and every
+seam named on both sides of itself. *Which edge of THIS meets which edge of
+THAT?*
+
+Moulds are left out of the second one on purpose. A numbered mould is obvious;
+the planks are the ones that look alike in a pile.
+
+### Lap bevels
+
+Where two planks meet, the upper one is bevelled so its inner face lies flat on
+the outer face of the one below — and the angle needed is exactly **how far the
+hull turns at that landing**. On a multi-chine hull that turn is drawn on the
+plan as the corner in the section. So having traced the lands, the bevels are
+already known: they come out as a table, per land, per station.
+
+It's measured in the station plane, deliberately — that's the angle you read
+with a bevel gauge held flat against the mould, which is how it gets used. Where
+a land sweeps up steeply near the stem it runs at an angle to that plane and the
+true dihedral is a little smaller, so the figure is generous there, which is the
+way to err when planing a land.
+
+### Lap allowance
+
+This one **cannot** be derived, because it depends on what the line on your plan
+means, and plans differ. So it's stated:
+
+- **visible seam** — the drawn line is the lower edge of the upper plank, the
+  one you can see. Each plank then runs *up* under the one above it, so the lap
+  goes on its **upper** edge.
+- **land line** — the drawn line is the upper edge of the lower plank, hidden
+  under the lap. Each plank runs *down* under the one below, so the lap goes on
+  its **lower** edge.
+
+Either way it's added at every internal landing, on **one edge only** — add it
+to both and you count each overlap twice. The sheer and the rabbet get none:
+there's no plank beyond them to lap with.
+
+It's measured **along the hull**, stepped out around the section, not offset
+straight across the flat panel. A lap taken round a corner adds less chord than
+it does girth, and cutting to the chord would leave every plank short of its
+land.
+
+### The ends of the hull
+
+A hull does not stop at its last station. Aft of station 1 there is still a
+transom; forward of the last station the hull runs on to the stem. And because
+both are **raked**, how much gets left out depends on how high up you look — on
+this boat the transom's foot is at x = 9.8″ and its head at x = 0.4″, so a side
+panel that stops at station 1 is missing a wedge nearly ten inches long at the
+sheer and nothing at all at the chine. That isn't a panel you trim to fit; it's
+the wrong shape.
+
+So the planking gets the transom and the stem as **sections in their own right**,
+derived the same way the expanded transom is. They are sections like any other
+except that every point carries its own fore-and-aft position — which is what a
+rake means. They are *not* stations and never become moulds: you don't cut a
+mould at the transom, you cut a transom.
+
+Panels are therefore labelled `TRANSOM` and `STEM` at their end marks rather
+than with a station number.
+
+One consequence worth knowing about: a developed strip's **orientation in the
+plane is an accident** of how it was laid down — the first triangle sets the
+angle, and one skewed bay tips the whole strip onto a diagonal. The shape is
+right either way, but everything downstream reads a bounding box, so the
+splitter would decide the panel was longer than the stock and cut it in two.
+Each panel is rotated to run along its own centreline before anything measures
+it, which is also how a plank is drawn.
+
+### Marking where the pieces meet
+
+Every scribe line carries its own name, drawn **inside the cut line** — a label
+past the cut goes in the offcut, and you find out after cutting, having believed
+the part was marked. A panel's station lines and the mould they land against
+read the same, `STN 4` on both, so matching one to the other needs no counting
+along a panel from an end you might have picked wrong.
+
+"Inside the bounding box" isn't enough: a developed panel is a long wedge and a
+mould is a vee, so most of their boxes is air. `js/labels.js` works out the
+horizontal **run of solid material** at the height a label is written at, and
+places the text in it — beside the line it names, not at the panel's edge.
+Both the DXF writer and the page writer place labels from that one module, so
+they can't disagree. Text shrinks to fit rather than running over an edge, and
+where it still won't fit:
+
+- a **part's name** falls back to just outside the shape. It's read *before* the
+  part is cut, so a name in the waste beats a nameless piece of plywood.
+- a **station mark** does not. It's read *after* the part is cut out, so one in
+  the waste is one that's gone — it's left off, and reported instead.
+
+Labels that would land on top of each other slide along their own lines: a raked
+transom is a fifth of an inch from station 1 at the chine and nine inches from
+it at the sheer, so those two names start out overlapping.
+
+### Starting over
+
+**New** in the top bar clears everything and brings the drop target back. It
+names exactly what it is about to discard — the image, the traced curves, the
+stations — because the autosave is the only copy unless the project was
+exported, and there is no undo.
+
+Resetting has to clear more than the project object: the image and its ink mask,
+the parts list the CAD tab caches, the scale sweep, and any half-finished click
+flow. Leave one behind and the new plan gets measured against the old one's
+state, which surfaces three tabs later as numbers nobody can explain.
+
+### Scale against waste
+
+Scaling a hull does not scale its waste. The stock stays 4×8 whatever you do, so
+as the boat grows each panel walks across the sheet until it no longer fits —
+then splits, and the offcut it leaves is dead. Sheet count against scale is a
+**sawtooth, not a slope**, and it can't be reasoned out from the drawing: the
+whole boat has to be nested at every scale and counted.
+
+The **Scale** tab does that. Each row is a complete nest of every part at that
+scale, reporting how long the boat comes out, how many sheets it takes, what
+fraction of them ends up in the boat, and how much plywood goes in the bin.
+Click a row to build at that scale.
+
+Rows marked green are the **frontier** — a plain Pareto front over (length up,
+sheets down). Nothing else gives a boat at least as big for no more plywood.
+That's the question a builder actually asks. On the sample hull, x1.30 gives a
+20′10″ boat on the same 18 sheets that x1.15 spends on an 18′5″ one: nearly two
+and a half feet of boat for nothing.
+
+Two columns are about the **boat** rather than the drawing, and neither is
+proportional:
+
+**Carries** is displacement, which goes as the **cube**. At ×0.8 a two-person
+boat becomes a solo one — 0.51× the load — and nothing on the lines plan says
+so. At ×1.3 it carries 2.20×.
+
+**Ply** is panel thickness, which wants **k^1.5**, not k. Bending stress in a
+panel goes as *p·b²/t²*; both the pressure head and the panel span grow with the
+boat, so holding stress constant needs *t² ∝ k³*. Thickness has to grow *faster*
+than length — scale a hull geometrically and you under-build it. Run the same
+arithmetic downwards and a smaller boat can honestly use thinner ply:
+
+| scale | length | carries | geometric (wrong) | k^1.5 | buy |
+|---|---|---|---|---|---|
+| ×0.80 | 12′10″ | 0.51× | 0.30″ | 0.27″ | 1/4″ |
+| ×1.00 | 16′0″ | 1.00× | — | — | 3/8″ |
+| ×1.30 | 20′10″ | 2.20× | 0.49″ | 0.56″ | 1/2″ |
+
+That's the physics, not a scantling rule. For a boat that carries people the
+authority is ISO 12215-5 or an equivalent; what this gives you is the direction
+and the rough size, next to the sheet count where the decision is being made.
+Frames are the same story, and worse: required section modulus goes as roughly
+k⁴ while a geometrically scaled frame only gives k³.
+
+Changing the scale deliberately does **not** change the plank thickness setting,
+because that setting drives the mould offset — moving it silently would move
+every mould. The hint tells you what the new scale wants instead.
+
+Two more things the sweep will not do for you. Stock size and backbone thickness
+are real materials that don't scale with the drawing — which is precisely why
+the sawtooth exists. And every row was nested at the plank thickness currently
+set, so the sheet counts compare different boats built from the **same**
+plywood: as a packing measure that's exact, as a cost comparison across scales
+it isn't (6 sheets of 1/4″ is not 18 sheets of 1/2″).
+
+Finding this also fixed a bug that had nothing to do with scale. The nester
+keeps a margin at the sheet edge, dilates every part by the cutting gap, and
+rasterises — so the biggest part it can actually place is several inches
+smaller than the sheet. The splitter was measuring against the bare sheet
+instead, which left a band where a panel was too short to split and too long to
+nest. Parts in that band vanished silently. `usableStock()` in `js/nesting.js`
+is now the single answer to "how big can a part be", and everything that decides
+where to cut measures against it.
+
+### The two exports
+
+There are exactly two, and they are **the same package in two formats**:
+
+**Export PDF** — the whole document in the order it gets used: contents, the
+table of offsets, the strongback setup figures, the derived sections, the body
+plan, the backbone profile, the assembly diagram, the full-size lofting sheets
+scaled to fit, the nested stock sheets, and every part on its own.
+
+**Export all files (.zip)** — the same content as DXF and CSV, for CAD and CAM.
+
+Both are driven from one manifest in `js/packages.js`, and a block declares its
+PDF side and its file side together. Anything that genuinely cannot cross — a
+3-D model has no paper equivalent, a shaded photo of your own plan has no vector
+equivalent — says so, **and that reason is printed in both packages**. The
+contents page and the `README.txt` are rendered from the same manifest, so they
+cannot disagree about what was actually produced.
+
+`test/packages.test.mjs` asserts the invariant: every block reaches both sides
+or declares which side it skips and why. A difference you can read about is a
+decision; a difference you find later is a bug.
+
+The scale is **derived from the paper, not chosen**: fit a 4×8 sheet to the
+printable area and round to a ruler-friendly ratio. Letter landscape gives 1:10
+(the sheet draws 9.60″ × 4.80″), Tabloid gives 1:6. The page turns landscape by
+itself, because plywood is twice as long as it is wide and paper isn't. The
+per-part pages take whatever scale fits the biggest part, so nothing is silently
+dropped for being too large.
+
+Both are written directly rather than through a library, so a 48″ part at 1:8
+measures exactly 6.000″ on the page — asserted in PDF points, and the derived
+stock scale is asserted to fit every paper size against several stock sizes.
+
+Every page states its scale and carries a **measured bar**. Check it with a ruler
+before trusting a print: a printer set to "fit to page" silently rescales
+everything, and nothing else on the sheet would give that away.
+
+A part too big for the paper at the chosen scale is **reported, never shrunk** —
+quietly rescaling one shape would produce a set of patterns that don't go
+together.
+
+### The assembly diagram
+
+A cut list tells you what to make; it doesn't tell you what any of it **is**. So
+there's an export that shades each panel onto your own plan — the bottom region
+between keel and chine, the side between chine and sheer, in both views — with
+the panel names on it and dashed lines where one piece hands over to the next.
+It answers "where does this go on the boat" by pointing at the drawing you're
+already looking at.
+
+On a flat-bottomed hull the profile's bottom region comes out as a thin sliver,
+which is correct and worth noticing: it's the drawing telling you the bottom is
+flat athwartships.
+
+### Nesting
+
+Parts are nested by **shape**, not by bounding box, on a raster of the sheet.
+That matters because rectangle packing can't let a tapered panel lie in the
+hollow of its neighbour — and hull panels are all taper.
+
+Measured on a real project, 26 pieces onto 4×8 sheets:
+
+| method | sheets |
+|---|---|
+| shelf packing (rows) | 12 |
+| MaxRects, bounding boxes | 10 |
+| shape nesting | **9** |
+
+The interesting part is *which* rotation does the work. Allowing a **180° flip**
+gets the whole gain — two wedges nest head to tail. Finer angles (every 45°,
+every 22.5°) buy nothing at all, because rotating a long tapered panel only makes
+its bounding box bigger and the parts are already longer than the sheet is wide.
+So the default is flip-plus-quarter-turns, which is both the best result and the
+fast one.
+
+### Seeing the parts before you cut them
+
+Every part gets a thumbnail under the parts list, drawn to its own scale with
+its real length beneath. Click one to include or exclude it. A shape you are
+about to cut plywood from is worth looking at first — and the dimensions matter
+as much as the outline, since a mold that reads five feet tall and nine inches
+wide is wrong in a way the picture alone might not give away.
+
+The body plan preview reports **beam and depth** for the same reason. A small
+craft is wider than it is deep; if that readout says otherwise, the two views
+are calibrated at different scales and every section is the wrong shape. That
+now warns explicitly, with both px/in figures and the fix.
+
+### Picking parts
+
+Everything cuttable is a **part** — a station mold or a developed plank panel —
+and the CAD tab lists them all with a checkbox each, plus *All / None / Molds
+only / Panels only*. Molds nest onto stock exactly like panels do.
+
+Two export buttons work on the selection:
+
+- **One file each** — `molds/mold-3.dxf`, `panels/side-A.dxf` … every part on
+  its own origin. This is what you want for pulling a single shape into Fusion,
+  or sending one piece to the CNC.
+- **Nested on sheets** — just the selected parts packed onto 4×8 stock.
+
+Molds carry waterline scribes and a chine tick; panels carry the frame
+positions. Quantities are worked out for you: a half section needs two molds per
+frame, a mirrored one needs a single full mold, and every panel is cut twice for
+port and starboard.
+
+Selection is stored as the parts switched *off*, so anything that appears later
+— because you added a station or raised a strake count — is included by default
+rather than silently missing from the next export.
+
+### What comes out
+
+One `.zip`, grouped by what the files are for:
+
+| file | what it's for |
+|---|---|
+| `README.txt` | what is in the package, the setup figures, the Fusion steps and the exact station plane offsets |
+| `tables/offsets.csv` | the table of offsets |
+| `tables/strongback-setup.csv` | setup height, and per station: sheer, keel, mould depth, leg length |
+| `tables/sections.csv` | every derived point, if you'd rather script it |
+| `tables/parts.csv`, `tables/panels.csv` | the cut list, and every panel with its developed size |
+| `drawings/hull-sections-3d.dxf` | all sections as 3D polylines at their true station positions, one layer each — try this in Fusion first, and if the 3D coordinates survive you can loft straight away |
+| `drawings/nested-molds.dxf` | every section laid flat side by side with centreline/baseline scribe lines and station labels |
+| `drawings/stations/station-NN.dxf` | one per station, on its own origin, for the plane-by-plane Fusion workflow |
+| `drawings/centreline-profile.dxf` | keel, chine and sheer seen from the side — the backbone outline, rocker included |
+| `drawings/assembly.dxf` | which panel covers which part of the hull, both views, as geometry |
+| `drawings/plan-overlay.png` | the same thing shaded onto your own scanned plan |
+| `loft/loft-sheet-N.dxf` | the full-size 1:1 lofting sheets |
+| `stock/sheet-N.dxf` | the nest — layers `PANEL`/`MOLD`/`BACKBONE` (cut), `SCRIBE` (frame positions, waterlines), `LABELS`, `SHEET` (stock outline, reference) |
+| `parts/{molds,backbone,panels,transom}/*.dxf` | each shape alone on its own origin |
+
+DXF is written as R12 (`AC1009`) with `POLYLINE`/`VERTEX`, which is the most
+widely readable flavour there is — CAM software is where you meet the strictest
+parsers. Output is verified against `ezdxf`'s strict reader in testing, and the
+zip against the system `unzip`.
+
+### Planking
+
+The hull is split at the chine into a bottom region and a side region, and each
+is divided by **girth** — arc length measured round the section — rather than by
+height or breadth. Girth division is what makes planks come out an even width
+along their length, and it's how a builder lays out landings by hand.
+
+- **1 bottom + 1 side strake** is the plywood-chine case: one bottom panel and
+  one side panel per side.
+- **More strakes per region** gives lapstrake. Same code, same girth division.
+
+Each strake is then unrolled into a flat panel by the standard triangulation
+method — the strip is cut into triangles and they're laid down one after
+another, each keeping its exact edge lengths. Panels longer than your stock are
+split **on a station**, so the joint lands on a frame where a butt block or
+scarf belongs, and consecutive pieces share the station they were cut at.
+Everything is nested onto sheets (4×8 by default) with the frame positions
+scribed across each panel.
+
+Verified against surfaces whose flat pattern is known: a flat plate develops
+back to itself, a cylinder develops to a rectangle, and every edge length on the
+hull matches its length in the plane to 1e-9.
+
+### Two numbers to read before cutting a panel
+
+**Distortion** is how far the strip is from being genuinely developable. The
+tool says *where* the worst of it is, because that changes the answer: piled
+into one bay it usually means a sharp bow or transom with the stations too far
+apart, and the fix is another station there — spread along the panel it means
+the strip is too wide, and the fix is more strakes.
+
+**Girth shortfall** is how much more the section curves between two landings
+than the flat panel spans. The panel comes out that much narrow. It's exactly
+zero on flat chine panels and shrinks as you add strakes.
+
+### Two things that will bite you
+
+**Plank thickness.** With it left at zero these are *outside-of-planking* hull
+lines. Cut molds to that and the boat comes out two plank thicknesses fat. Set
+the thickness and sections are offset inboard along their own normals — and
+anchored back onto the centreline, so mirrored halves meet without a notch.
+
+**Pinched sections.** A hull widens to its maximum beam and then at most tucks
+back in. It never pinches in and flares out again. When the tool sees that it
+says so, because it almost always means a waterline was traced off the wrong
+curve or carries a name whose height isn't where it really sits. Tumblehome is
+allowed and isn't flagged.
+
+## Files
+
+- `sample/make_sample.py` regenerates the test plan and its ground truth.
+- **Save project** writes a `.json` holding everything including the image, so it
+  reopens exactly as you left it. Your work also autosaves to the browser.
+- `window.lofting` is a deliberate scripting hook — `state`, `buildTable()`,
+  `toCSV()`, `toJSON()` — for driving the app from the console.
+
+## Tests
+
+```bash
+npm test
+```
+
+covers the maths: calibration, spline sampling, F-I-E round-tripping, scaling,
+reentrant curves, the dimension chain, section derivation, the mold offset, DXF
+structure and the zip.
+
+The imaging path needs a real canvas, so it's a page instead — serve the folder
+and open `test/accuracy.html`. It re-runs the accuracy measurement above and
+fails loudly if it regresses.
+
+```bash
+npm run serve
+```
+
+## Not there yet
+
+- **Lap allowance.** Lapstrake panels come out as the landing-to-landing shape.
+  Add your own overlap — the tool doesn't know your lap width or bevel.
+- **True spiling.** Panels are developed, not spiled off a set-up hull. Cut one
+  and offer it up before cutting the rest.
+- **Tracing in the body plan.** Sections are currently derived from the profile
+  and half-breadth views. Tracing the drawn body plan directly would be a
+  useful cross-check against the derived one.
+- **PDF input.** Convert to PNG first.
+- **Batch processing.** One plan at a time, by design.

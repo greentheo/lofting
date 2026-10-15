@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lofting — accuracy check</title>
+<style>
+  body { font: 14px/1.6 -apple-system, sans-serif; background:#0b0e13; color:#dfe6f0; margin:0; padding:24px 28px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  p.sub { color:#8794a8; margin:0 0 20px; max-width:70ch; }
+  table { border-collapse:collapse; margin:12px 0 22px; font:12px ui-monospace, Menlo, monospace; }
+  th,td { border:1px solid #2a323f; padding:4px 10px; text-align:right; }
+  th { background:#1b2029; color:#8794a8; }
+  td:first-child, th:first-child { text-align:left; }
+  .pass { color:#7fffa8; } .fail { color:#ff7f77; font-weight:600; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.07em; color:#8794a8; margin:22px 0 2px; }
+  #verdict { font-size:16px; font-weight:600; padding:10px 14px; border-radius:6px; display:inline-block; margin-top:8px; }
+</style>
+</head>
+<body>
+<h1>Accuracy check</h1>
+<p class="sub">Traces <code>sample/sample-lines.png</code> — a plan drawn from known equations, rotated 1.5°
+so calibration has to deskew it — using clicks jittered ±3px, then compares the resulting table of offsets
+against <code>sample/ground-truth.json</code>. This is the only test that exercises the imaging path
+(ink mask, snapping, axis fitting), which needs a real canvas.</p>
+<div id="out">Running…</div>
+
+<script type="module">
+import { Project } from '../js/model.js';
+import { Calibration } from '../js/geom.js';
+import { buildInkMask, snapToInk, fitAxisToInk, loadImageUrl } from '../js/imaging.js';
+import { buildTable } from '../js/offsets.js';
+import { parseSpacingChain } from '../js/units.js';
+
+// Thresholds are set from measured behaviour, a little above the observed
+// numbers so ordinary noise does not trip them but a regression does.
+const LIMITS = { median: 0.10, p90: 0.35, max: 0.50, pxPerInPct: 0.5, skewDeg: 0.05 };
+const TRUE_PX_PER_IN = 7.0, TRUE_SKEW = 1.5;
+
+const out = document.querySelector('#out');
+const esc = (s) => String(s).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
+let failures = 0;
+const verdict = (ok) => { if (!ok) failures++; return `<span class="${ok ? 'pass' : 'fail'}">${ok ? 'pass' : 'FAIL'}</span>`; };
+
+try {
+  const [fixture, truth, imgBlob] = await Promise.all([
+    fetch('../sample/trace-fixture.json').then((r) => r.json()),
+    fetch('../sample/ground-truth.json').then((r) => r.json()),
+    fetch('../sample/sample-lines.png').then((r) => r.blob()),
+  ]);
+  const dataUrl = await new Promise((res) => {
+    const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(imgBlob);
+  });
+  const { img } = await loadImageUrl(dataUrl);
+  const mask = buildInkMask(img, { threshold: 160 });
+
+  const project = new Project();
+  const rows = [];
+  for (const type of ['profile', 'halfbreadth']) {
+    const view = project.views.find((v) => v.type === type);
+    const spec = fixture[type];
+
+    // Calibrate from two deliberately imprecise clicks. The app snaps each
+    // click to the nearest ink before fitting the axis, so do the same here.
+    const snap = (p) => snapToInk(mask, p[0], p[1], 8) || p;
+    const o0 = snap(spec.origin), x0 = snap(spec.xRef);
+    const fit = fitAxisToInk(mask, o0, x0, 8);
+    view.calibration = new Calibration({
+      origin: fit ? fit.origin : o0,
+      xRef: fit ? fit.xRef : x0,
+      xRefDist: truth.spanInches,
+    });
+    const pctErr = Math.abs(view.calibration.sx - TRUE_PX_PER_IN) / TRUE_PX_PER_IN * 100;
+    const skewErr = Math.abs(view.calibration.rotationDeg - TRUE_SKEW);
+    rows.push([type, view.calibration.sx.toFixed(4), pctErr.toFixed(3) + '%',
+               view.calibration.rotationDeg.toFixed(4), skewErr.toFixed(4) + '°',
+               verdict(pctErr <= LIMITS.pxPerInPct && skewErr <= LIMITS.skewDeg)]);
+
+    // Trace: every click jittered, each snapped to the ink as the app would.
+    for (const [name, pts] of Object.entries(spec.curves)) {
+      const c = project.addCurve(view.id, name);
+      c.points = pts.map((p) => snapToInk(mask, p[0], p[1], 8) || p);
+    }
+  }
+
+  const { positions } = parseSpacingChain(fixture.chain);
+  project.setStations(positions.map((x, i) => ({ name: String(i), x })));
+
+  out.innerHTML = `<h2>Calibration</h2><table><tr><th>view</th><th>px/in</th><th>err</th>
+    <th>skew</th><th>err</th><th></th></tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`;
+
+  const table = buildTable(project);
+  const expect = { profile: truth.heights, halfbreadth: truth.halfBreadths };
+  let all = [];
+  const curveRows = [];
+  for (const g of table.groups) {
+    for (const r of g.curves) {
+      const want = expect[g.view.type][r.curve.name];
+      const errs = r.cells.map((c, i) => (c.values.length === 1 ? Math.abs(c.values[0] - want[i]) : null))
+                          .filter((e) => e != null);
+      all = all.concat(errs);
+      const mx = Math.max(...errs);
+      curveRows.push([`${g.view.type} / ${r.curve.name}`, errs.length,
+        (errs.reduce((a, b) => a + b, 0) / errs.length).toFixed(3), mx.toFixed(3), verdict(mx <= LIMITS.max)]);
+    }
+  }
+  all.sort((a, b) => a - b);
+  const stat = { median: all[all.length >> 1], p90: all[Math.floor(all.length * 0.9)], max: all[all.length - 1] };
+
+  out.innerHTML += `<h2>Error per curve (inches)</h2><table>
+    <tr><th>curve</th><th>n</th><th>mean</th><th>max</th><th></th></tr>
+    ${curveRows.map((r) => `<tr>${r.map((c, i) => `<td>${i === r.length - 1 ? c : esc(c)}</td>`).join('')}</tr>`).join('')}</table>
+    <h2>Overall (${all.length} readings)</h2><table>
+    <tr><th>statistic</th><th>value</th><th>limit</th><th></th></tr>
+    ${['median', 'p90', 'max'].map((k) =>
+      `<tr><td>${k}</td><td>${stat[k].toFixed(3)}"</td><td>${LIMITS[k].toFixed(3)}"</td>
+       <td>${verdict(stat[k] <= LIMITS[k])}</td></tr>`).join('')}</table>`;
+
+  out.innerHTML += `<div id="verdict" class="${failures ? 'fail' : 'pass'}"
+    style="background:${failures ? 'rgba(255,127,119,.12)' : 'rgba(127,255,168,.12)'}">
+    ${failures ? `${failures} check(s) failed` : 'All checks passed'}</div>`;
+  window.__accuracy = { failures, stat };
+} catch (err) {
+  out.innerHTML = `<div class="fail">Could not run: ${esc(err.message)}</div>`;
+  window.__accuracy = { failures: 1, error: err.message };
+}
+</script>
+</body>
+</html>
