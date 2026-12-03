@@ -143,7 +143,8 @@ export function collectParts(project, opts = {}) {
 
   // The figures a builder needs at the bench, printed on the mould itself so
   // the shape and its setup height never get separated.
-  const setup = strongbackTable(project, { scale: settings.scale, setupHeight: settings.setupHeight });
+  const setup = strongbackTable(project, { scale: settings.scale, setupHeight: settings.setupHeight,
+                                                plankThickness: settings.plankThickness });
   const setupByStation = new Map(setup.rows.map((r) => [String(r.station), r]));
   const fmt = (v) => formatLength(v, project.output.unitMode);
 

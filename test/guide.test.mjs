@@ -282,3 +282,11 @@ test('the guide catches a centreline clicked on the wrong line', () => {
     said.join(' | '));
   assert.ok(said.some((l) => /datum offset/i.test(l)), 'and it should say what to do');
 });
+
+test('the vendored three.js is mapped and hashed, so an upgrade cannot be served stale', async () => {
+  const { stampToken, stampedHtml } = await import('../tools/stamp.mjs');
+  const map = JSON.parse(stampedHtml().match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
+  const v = stampToken();
+  assert.equal(map.imports.three, `./vendor/three.module.js?v=${v}`);
+  assert.equal(map.imports['three/addons/OrbitControls.js'], `./vendor/OrbitControls.js?v=${v}`);
+});

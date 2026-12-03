@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lofting — plan image to table of offsets</title>
-<link rel="stylesheet" href="css/app.css?v=2026-08-26.01.397457e3">
+<link rel="stylesheet" href="css/app.css?v=2026-12-03.01.2b206e98">
 </head>
 <body>
 
@@ -36,6 +36,7 @@
            Then calibrate a view, set the stations, and trace the curves.</p>
       </div>
     </div>
+    <div class="build-view" id="build-view" hidden></div>
     <div class="readout" id="readout"></div>
     <div class="hint" id="hint"></div>
   </section>
@@ -49,6 +50,7 @@
       <button data-tab="table">Table</button>
       <button data-tab="sections">CAD</button>
       <button data-tab="waste">Scale</button>
+      <button data-tab="build">Build</button>
     </nav>
 
     <!-- ── Setup ─────────────────────────────────────────────────────── -->
@@ -311,37 +313,86 @@
       <div class="tablewrap" id="sweep-out"></div>
       <div class="note" id="sweep-caveat"></div>
     </div>
+
+    <!-- ── Build ─────────────────────────────────────────────────────── -->
+    <div class="tab" data-tab="build" hidden>
+      <h3>Virtual build</h3>
+      <p class="note">The parts the package cuts, built in order: moulds on the strongback,
+        then the backbone, then each plank folded on from flat — exactly as cut, both sides.
+        Drag to turn it, scroll to zoom, click a part to see it flat.</p>
+      <div class="group">
+        <div class="build-step" id="build-step">—</div>
+        <input type="range" id="in-build-time" min="0" max="1" step="0.001" value="0">
+        <div class="build-buttons">
+          <button class="btn" id="btn-build-prev" title="Back a step">&#9664;</button>
+          <button class="btn primary" id="btn-build-play">&#9654; Build it</button>
+          <button class="btn" id="btn-build-next" title="Forward a step">&#9654;</button>
+          <button class="btn" id="btn-build-home" title="See the whole boat">Whole boat</button>
+        </div>
+        <label class="field row"><span>Exploded</span>
+          <input type="range" id="in-explode" min="0" max="1" step="0.01" value="0"></label>
+        <div class="build-toggles">
+          <label><input type="checkbox" id="chk-build-moulds" checked> Moulds</label>
+          <label><input type="checkbox" id="chk-build-labels" checked> Labels</label>
+          <label><input type="checkbox" id="chk-build-joins" checked> Butt joins</label>
+          <label><input type="checkbox" id="chk-build-curves"> Traced lines</label>
+          <label><input type="checkbox" id="chk-build-oneside"> One side only</label>
+        </div>
+        <label class="field row"><span>Paint the planks</span>
+          <select id="sel-build-heat">
+            <option value="">by plank</option>
+            <option value="twist">twist — where flat ply will not lie</option>
+            <option value="girth">girth — where the section bulges past the plank</option>
+          </select></label>
+        <div class="note" id="build-heat-key" hidden>Green fits; yellow is 1/16"; red is 1/8" or more.</div>
+      </div>
+
+      <h3>Does it go together?</h3>
+      <p class="note">Pieces made by different parts of the program, measured where they meet. Click
+        one to go there.</p>
+      <div id="build-findings"></div>
+
+      <h3 id="build-part-title">Click a part</h3>
+      <canvas id="build-part"></canvas>
+      <div class="note" id="build-part-info"></div>
+    </div>
   </aside>
 </main>
 
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=2026-08-26.01.397457e3",
-    "./js/assembly.js": "./js/assembly.js?v=2026-08-26.01.397457e3",
-    "./js/backbone.js": "./js/backbone.js?v=2026-08-26.01.397457e3",
-    "./js/cadexport.js": "./js/cadexport.js?v=2026-08-26.01.397457e3",
-    "./js/dxf.js": "./js/dxf.js?v=2026-08-26.01.397457e3",
-    "./js/geom.js": "./js/geom.js?v=2026-08-26.01.397457e3",
-    "./js/guide.js": "./js/guide.js?v=2026-08-26.01.397457e3",
-    "./js/imaging.js": "./js/imaging.js?v=2026-08-26.01.397457e3",
-    "./js/labels.js": "./js/labels.js?v=2026-08-26.01.397457e3",
-    "./js/loftsheet.js": "./js/loftsheet.js?v=2026-08-26.01.397457e3",
-    "./js/model.js": "./js/model.js?v=2026-08-26.01.397457e3",
-    "./js/nesting.js": "./js/nesting.js?v=2026-08-26.01.397457e3",
-    "./js/offsets.js": "./js/offsets.js?v=2026-08-26.01.397457e3",
-    "./js/packages.js": "./js/packages.js?v=2026-08-26.01.397457e3",
-    "./js/pdf.js": "./js/pdf.js?v=2026-08-26.01.397457e3",
-    "./js/planking.js": "./js/planking.js?v=2026-08-26.01.397457e3",
-    "./js/scalesweep.js": "./js/scalesweep.js?v=2026-08-26.01.397457e3",
-    "./js/sections.js": "./js/sections.js?v=2026-08-26.01.397457e3",
-    "./js/setup.js": "./js/setup.js?v=2026-08-26.01.397457e3",
-    "./js/transom.js": "./js/transom.js?v=2026-08-26.01.397457e3",
-    "./js/units.js": "./js/units.js?v=2026-08-26.01.397457e3",
-    "./js/view.js": "./js/view.js?v=2026-08-26.01.397457e3"
+    "./js/app.js": "./js/app.js?v=2026-12-03.01.2b206e98",
+    "./js/assembly.js": "./js/assembly.js?v=2026-12-03.01.2b206e98",
+    "./js/backbone.js": "./js/backbone.js?v=2026-12-03.01.2b206e98",
+    "./js/buildmodel.js": "./js/buildmodel.js?v=2026-12-03.01.2b206e98",
+    "./js/cadexport.js": "./js/cadexport.js?v=2026-12-03.01.2b206e98",
+    "./js/dxf.js": "./js/dxf.js?v=2026-12-03.01.2b206e98",
+    "./js/fitcheck.js": "./js/fitcheck.js?v=2026-12-03.01.2b206e98",
+    "./js/fold.js": "./js/fold.js?v=2026-12-03.01.2b206e98",
+    "./js/geom.js": "./js/geom.js?v=2026-12-03.01.2b206e98",
+    "./js/guide.js": "./js/guide.js?v=2026-12-03.01.2b206e98",
+    "./js/imaging.js": "./js/imaging.js?v=2026-12-03.01.2b206e98",
+    "./js/labels.js": "./js/labels.js?v=2026-12-03.01.2b206e98",
+    "./js/loftsheet.js": "./js/loftsheet.js?v=2026-12-03.01.2b206e98",
+    "./js/model.js": "./js/model.js?v=2026-12-03.01.2b206e98",
+    "./js/nesting.js": "./js/nesting.js?v=2026-12-03.01.2b206e98",
+    "./js/offsets.js": "./js/offsets.js?v=2026-12-03.01.2b206e98",
+    "./js/packages.js": "./js/packages.js?v=2026-12-03.01.2b206e98",
+    "./js/pdf.js": "./js/pdf.js?v=2026-12-03.01.2b206e98",
+    "./js/planking.js": "./js/planking.js?v=2026-12-03.01.2b206e98",
+    "./js/scalesweep.js": "./js/scalesweep.js?v=2026-12-03.01.2b206e98",
+    "./js/sections.js": "./js/sections.js?v=2026-12-03.01.2b206e98",
+    "./js/setup.js": "./js/setup.js?v=2026-12-03.01.2b206e98",
+    "./js/transom.js": "./js/transom.js?v=2026-12-03.01.2b206e98",
+    "./js/units.js": "./js/units.js?v=2026-12-03.01.2b206e98",
+    "./js/view.js": "./js/view.js?v=2026-12-03.01.2b206e98",
+    "./js/viewer3d.js": "./js/viewer3d.js?v=2026-12-03.01.2b206e98",
+    "three/addons/OrbitControls.js": "./vendor/OrbitControls.js?v=2026-12-03.01.2b206e98",
+    "three": "./vendor/three.module.js?v=2026-12-03.01.2b206e98"
   }
 }
 </script>
-<script type="module" src="js/app.js?v=2026-08-26.01.397457e3"></script>
+<script type="module" src="js/app.js?v=2026-12-03.01.2b206e98"></script>
 </body>
 </html>

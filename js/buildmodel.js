@@ -1,0 +1,266 @@
+// The virtual build: every part the package cuts, put back where it goes.
+//
+// One model, many renderers - the same rule that made the PDF and the zip
+// agree. This file knows nothing about three.js. It turns a project into a list
+// of parts, each carrying the shape AS CUT and the same vertices ON THE BOAT,
+// plus the order they go on in. The viewer draws it; fitcheck.js measures it;
+// the tests check it in node.
+//
+// Coordinates are the boat's: x fore and aft (forward is +x), y half-breadth
+// (+y is port), z height above the baseline, all in scaled inches - the size
+// you are building, the same numbers as the cut sheets.
+//
+// The one property everything depends on: flat[i] and target[i] are the SAME
+// physical point. Most of that was already true inside the planking code - the
+// developed strip keeps its rungs in the order of the 3D landing curves it was
+// unrolled from - it just used to be thrown away.
+
+import { prepareSections, collectParts } from './cadexport.js';
+import { endSections } from './transom.js';
+import { backboneParts } from './backbone.js';
+import { stationLabel } from './setup.js';
+import { usableStock } from './nesting.js';
+import { stripTriangles } from './fold.js';
+
+const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
+
+const SIDES = [{ side: 'port', sign: 1 }, { side: 'stbd', sign: -1 }];
+
+/**
+ * The build settings a project is saved with - the same ones the CAD tab
+ * exports with, so the Guide, the package and the Build tab all check the boat
+ * that will actually be cut.
+ */
+export function settingsFrom(project) {
+  const o = project.output;
+  return {
+    scale: o.scale || 1,
+    plankThickness: o.plankThickness || 0,
+    mirror: !!o.mirrorSections,
+    bottomStrakes: o.bottomStrakes || 1,
+    sideStrakes: o.sideStrakes || 1,
+    lap: o.lap || 0,
+    lapEdge: o.lapEdge || 'upper',
+    sheetLength: o.sheetLength || 96,
+    sheetWidth: o.sheetWidth || 48,
+    rotations: o.rotations ?? 4,
+    backboneThickness: o.backboneThickness ?? 0.75,
+    setupHeight: Number.isFinite(o.setupHeight) ? o.setupHeight : undefined,
+  };
+}
+
+/**
+ * @param {object} project
+ * @param {object} opts  the same settings the CAD tab exports with
+ * @returns {{parts, steps, curves, setup, bounds, sources, settings}}
+ */
+export function buildModel(project, opts = {}) {
+  const settings = {
+    scale: project.output.scale || 1, plankThickness: 0, mirror: false,
+    bottomStrakes: 1, sideStrakes: 1, lap: 0, lapEdge: 'upper',
+    sheetLength: 96, sheetWidth: 48, backboneThickness: 0.75, ...opts,
+  };
+  const scale = settings.scale;
+
+  // Exactly what the package cuts. The model is not allowed its own idea of
+  // the boat: if the 3D view and the cut sheets were built by different code,
+  // a fit in 3D would prove nothing about the plywood.
+  const { planking, transom, setup } = collectParts(project, settings);
+  const half = prepareSections(project, { ...settings, mirror: false });
+  const ends = endSections(project, { scale, plankThickness: settings.plankThickness });
+
+  const parts = [];
+  const H = setup.setupHeight;
+
+  // ── the strongback ───────────────────────────────────────────────────
+  const stations = half.sections;
+  const xs = stations.map((s) => s.x);
+  const allY = stations.flatMap((s) => s.points.map((p) => p.y));
+  const beam = Math.max(1, ...allY);
+  const spanLo = Math.min(...xs, ends.aft ? ends.aft.x : Infinity);
+  const spanHi = Math.max(...xs, ends.forward ? ends.forward.x : -Infinity);
+  if (stations.length) {
+    const over = Math.max(2 * scale, (spanHi - spanLo) * 0.04);
+    parts.push({
+      id: 'strongback', kind: 'strongback', name: 'Strongback',
+      notes: [`baseline set ${H.toFixed(2)}" above it`],
+      // Built upside down, so in the boat's own coordinates the strongback is
+      // ABOVE the hull: its top face is the plane z = H.
+      box: { x0: spanLo - over, x1: spanHi + over, y0: -Math.max(1.5 * scale, beam * 0.12),
+             y1: Math.max(1.5 * scale, beam * 0.12), z0: H, z1: H + Math.max(2 * scale, beam * 0.15) },
+      marks: stations.map((s) => ({ x: s.x, label: stationLabel(s.station) })),
+      side: null,
+    });
+  }
+
+  // ── the moulds ───────────────────────────────────────────────────────
+  const rows = new Map(setup.rows.map((r) => [String(r.station), r]));
+  const moldThickness = Math.max(0.1, 0.75 * scale);
+  for (const s of stations) {
+    const pts = s.points;
+    if (pts.length < 2) continue;
+    const topV = Math.max(...pts.map((p) => p.z));
+    const last = pts[pts.length - 1];
+    const right = pts.map((p) => ({ u: p.y, v: p.z }));
+    const left = pts.slice().reverse().filter((p) => Math.abs(p.y) > 1e-9)
+      .map((p) => ({ u: -p.y, v: p.z }));
+    const outline = dedupe([...right, { u: last.y, v: topV }, { u: -last.y, v: topV }, ...left]);
+
+    // A mould stands where its LEGS put it, not where its shape says. The leg
+    // length is worked out by the setup table, the shape by the section and
+    // the plank offset - two separate calculations, and the model builds what
+    // the instructions say so that any disagreement between them shows.
+    const row = rows.get(String(s.station));
+    const shift = row ? row.sheerZ - topV : 0;
+    parts.push({
+      id: `mold-${slug(s.station)}`, kind: 'mold', name: `Mold ${s.station}`,
+      label: stationLabel(s.station), station: s.station, x: s.x,
+      notes: row ? [`leg ${row.legLength.toFixed(2)}" to strongback`] : [],
+      flat: outline,
+      target: outline.map((q) => ({ x: s.x, y: q.u, z: q.v + shift })),
+      thickness: moldThickness,
+      topV, shift,
+      sheer: { y: last.y, z: last.z + shift },
+      legs: row ? [1, -1].map((sg) => ({ x: s.x, y: sg * last.y * 0.85, z0: H, z1: topV + shift })) : [],
+      side: null,
+    });
+  }
+
+  // ── the backbone ─────────────────────────────────────────────────────
+  const timbers = backboneParts(project, {
+    scale, thickness: settings.backboneThickness ?? 0.75,
+    maxLength: usableStock(settings).length,
+  });
+  const siding = Math.max(0.15, (settings.backboneThickness ?? 0.75) * scale * 1.5);
+  for (const timber of timbers) {
+    timber.pieces.forEach((piece, i) => {
+      if (!piece.at) return;
+      const name = timber.pieces.length > 1 ? `${timber.name} ${String.fromCharCode(65 + i)}` : timber.name;
+      parts.push({
+        id: `backbone-${timber.key}-${i}`, kind: 'backbone',
+        key: timber.key, structure: timber.key.startsWith('structure-'),
+        name, notes: [`stations ${piece.fromStation}-${piece.toStation}`],
+        flat: piece.outline,
+        target: piece.outline.map((q) => ({ x: q.u + piece.at.x, y: 0, z: q.v + piece.at.z })),
+        thickness: siding,
+        marks: piece.marks,
+        side: null,
+      });
+    });
+  }
+
+  // ── the transom ──────────────────────────────────────────────────────
+  if (transom && transom.points && transom.points.length >= 2 && transom.outline.length >= 3) {
+    const k = transom.points;
+    // The expanded outline runs up the starboard side reversed, then up port:
+    // the same points, so the 3D position of each is known exactly.
+    const target = [
+      ...k.slice().reverse().map((p) => ({ x: p.x, y: -p.y, z: p.z })),
+      ...k.map((p) => ({ x: p.x, y: p.y, z: p.z })),
+    ];
+    parts.push({
+      id: 'transom', kind: 'transom', name: 'Transom (expanded)',
+      notes: [`raked ${transom.rakeDeg.toFixed(1)} deg`, transom.how || ''].filter(Boolean),
+      flat: transom.outline, target,
+      thickness: Math.max(0.1, 0.5 * scale),
+      side: null,
+    });
+  }
+
+  // ── the planks ───────────────────────────────────────────────────────
+  const strakes = planking ? planking.strakes : [];
+  const stationNames = planking ? planking.stations : [];
+  const panels = planking ? planking.panels : [];
+  const joins = [];
+  strakes.forEach((s, order) => {
+    const mine = panels.filter((p) => p.strake === s.name && p.range);
+    for (const p of mine) {
+      const [r0, r1] = p.range;
+      const m = r1 - r0 + 1;
+      if (m < 2) continue;
+      const flat = [...p.edgeA, ...p.edgeB].map((q) => ({ u: q.u, v: q.v }));
+      const tris = stripTriangles(m);
+      const rungStations = stationNames.slice(r0, r1 + 1);
+      const perBay = s.perBay || [];
+      for (const { side, sign } of SIDES) {
+        const edge = (e) => s.edges[e].slice(r0, r1 + 1).map((q) => ({ x: q.x, y: sign * q.y, z: q.z }));
+        parts.push({
+          id: `panel-${slug(p.name)}-${side}`, kind: 'panel',
+          name: `Panel ${p.name}`, strake: s.name, order, region: s.region,
+          piece: p.piece, of: p.of, range: [r0, r1], rungs: m,
+          stations: rungStations,
+          notes: [(p.from && p.to ? `${p.from} to ${p.to}` : ''),
+                  `stations ${p.fromStation}–${p.toStation}`, side === 'port' ? 'port' : 'starboard']
+            .filter(Boolean),
+          flat, target: [...edge(0), ...edge(1)], tris,
+          // Per rung, so the misfit can be painted where it is.
+          bayMisfit: Array.from({ length: m }, (_, i) => {
+            const g = r0 + i;
+            return Math.max(perBay[g - 1] ?? 0, perBay[g] ?? 0);
+          }),
+          girthShort: Array.from({ length: m }, (_, i) => {
+            const r = s.rungs?.[r0 + i];
+            return r ? Math.max(0, r.girth - r.chord) : 0;
+          }),
+          side,
+        });
+      }
+      if (p.joinAt != null) joins.push({ strake: s.name, order, rung: p.joinAt, station: stationNames[p.joinAt] });
+    }
+  });
+
+  // A butt in one plank on the same station as a butt in the plank next to it.
+  for (const j of joins) {
+    j.lined = joins.some((o) => Math.abs(o.order - j.order) === 1 && o.rung === j.rung);
+    const s = strakes[j.order];
+    j.a = s.edges[0][j.rung];
+    j.b = s.edges[1][j.rung];
+  }
+
+  // ── the timeline ─────────────────────────────────────────────────────
+  const ids = (pred) => parts.filter(pred).map((p) => p.id);
+  const steps = [];
+  const push = (id, title, list, extra = {}) => { if (list.length || extra.always) steps.push({ id, title, parts: list, ...extra }); };
+  push('strongback', 'Strongback, with the stations marked', ids((p) => p.kind === 'strongback'));
+  push('moulds', 'Moulds stood up at their stations, on their legs', ids((p) => p.kind === 'mold'));
+  push('backbone', 'Backbone: stem, hog and transom', ids((p) => (p.kind === 'backbone' && !p.structure)
+    || p.kind === 'transom'));
+  strakes.forEach((s, order) => {
+    const list = ids((p) => p.kind === 'panel' && p.order === order);
+    const pretty = s.name === 'bottom' || s.name === 'side' ? s.name : `"${s.name}"`;
+    push(`plank-${slug(s.name)}`, `Plank ${order + 1}: the ${pretty} plank, port and starboard`, list);
+  });
+  push('structure', 'Outer keel / skeg', ids((p) => p.kind === 'backbone' && p.structure));
+  push('turn', 'Off the moulds and turned over', [], { always: true, turn: true });
+
+  // ── the traced lines, for the overlay ───────────────────────────────
+  const curves = Object.entries(half.edges || {}).map(([name, pts]) => ({ name, points: pts }));
+
+  // ── bounds ───────────────────────────────────────────────────────────
+  const every = parts.flatMap((p) => p.target || []);
+  const bounds = every.length ? {
+    x0: Math.min(...every.map((q) => q.x)), x1: Math.max(...every.map((q) => q.x)),
+    y0: Math.min(...every.map((q) => q.y)), y1: Math.max(...every.map((q) => q.y)),
+    z0: Math.min(...every.map((q) => q.z)), z1: Math.max(...every.map((q) => q.z, H)),
+  } : { x0: 0, x1: 1, y0: -1, y1: 1, z0: 0, z1: 1 };
+
+  return {
+    parts, steps, curves, joins, bounds, beam, setupHeight: H, settings,
+    // What the checks need, straight from the code paths that made the parts.
+    sources: { planking, transom, setup, ends, timbers, half: stations,
+               planked: [...(ends.aft ? [ends.aft] : []), ...stations, ...(ends.forward ? [ends.forward] : [])] },
+  };
+}
+
+function dedupe(pts) {
+  const out = [];
+  for (const p of pts) {
+    const q = out[out.length - 1];
+    if (!q || Math.hypot(p.u - q.u, p.v - q.v) > 1e-9) out.push(p);
+  }
+  if (out.length > 2) {
+    const a = out[0], b = out[out.length - 1];
+    if (Math.hypot(a.u - b.u, a.v - b.v) < 1e-9) out.pop();
+  }
+  return out;
+}

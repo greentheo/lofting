@@ -8,6 +8,9 @@
 
 import { waterlineHeight, curvePlane, centrelineDrift } from './sections.js';
 import { buildTable } from './offsets.js';
+import { checkProject } from './fitcheck.js';
+import { settingsFrom } from './buildmodel.js';
+import { formatLength } from './units.js';
 
 const key = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '');
 
@@ -162,6 +165,31 @@ export function buildGuide(project, opts = {}) {
     state: issues.length ? 'warn' : 'done',
     detail: issues.length ? '' : 'Nothing obviously wrong.',
     items: issues.map((t) => ({ label: t, state: 'warn', need: 'note' })),
+  });
+
+  // The virtual build, as a checklist item: pieces made by different code,
+  // measured where they meet. Only the boat as it will be cut is checked, so
+  // it runs on the saved build settings, the same ones the export uses.
+  const fit = opts.fit === false ? { findings: [], ready: false }
+    : checkProject(project, opts.buildSettings || settingsFrom(project),
+      { fmt: (v) => formatLength(v, project.output.unitMode) });
+  const errs = fit.findings.filter((f) => f.level === 'error');
+  const warns = fit.findings.filter((f) => f.level === 'warn');
+  steps.push({
+    id: 'build', title: 'Build it on screen', tab: 'build',
+    state: !fit.ready ? 'optional' : errs.length ? 'warn' : 'done',
+    detail: !fit.ready
+      ? 'Once the hull is traced, the Build tab puts every cut part together in 3D and measures '
+        + 'where they fail to meet.'
+      : fit.findings.length
+        ? `${errs.length ? `${errs.length} will not fit as cut` : 'Everything fits'}`
+          + `${warns.length ? `, ${warns.length} worth changing` : ''}. Open the Build tab to see each one on the boat.`
+        : 'Every piece meets: transom, stem, moulds, backbone and laps agree with the planks.',
+    items: fit.findings.map((f) => ({
+      label: f.title, detail: f.text,
+      state: f.level === 'note' ? 'optional' : 'warn',
+      need: f.level === 'note' ? 'optional' : 'note',
+    })),
   });
 
   steps.push({

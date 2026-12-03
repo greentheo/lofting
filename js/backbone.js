@@ -121,6 +121,9 @@ export function splitTimber(curve, thickness, up, stations, maxLength) {
     const lo = Math.min(...seg.map((q) => q.x)), hi = Math.max(...seg.map((q) => q.x));
     pieces.push({
       fromStation: fromName, toStation: toName,
+      // Where the piece's (0, 0) sits on the boat, in the profile plane - the
+      // outline is drawn on its own origin for cutting, and this puts it back.
+      at: { x: minX, z: minY },
       outline: timber.outline.map((q) => ({ u: q.x - minX, v: q.y - minY })),
       length: timber.length,
       width: timber.width,
@@ -240,6 +243,7 @@ function splitOutline(t, stations, maxLength) {
     const inside = stations.filter((st) => st.x >= a - 1e-6 && st.x <= b + 1e-6);
     pieces.push({
       outline: within.map((p) => ({ u: p.x - a, v: p.y - minY })),
+      at: { x: a, z: minY },
       length: b - a,
       width: Math.max(...ys) - Math.min(...ys),
       fromStation: inside[0]?.name ?? '', toStation: inside[inside.length - 1]?.name ?? '',

@@ -292,6 +292,61 @@ The same figures are printed **on each mould** — station, sheer, keel, leg —
 full size in the DXF and scaled with the drawing in the PDF, so the shape and its
 setup height never get separated.
 
+The figures are measured on the **mould**, not on the hull line. A mould is cut
+to the inside of the planking, and on a flared side that offset lifts its sheer
+corner as well as moving it in — on the 16′ skiff with ⅜″ planking, by 0.12–0.17″.
+Worked from the hull line, every leg was out by that much. The virtual build
+found it the first time it stood the moulds up.
+
+### The virtual build
+
+The **Build** tab builds the boat in 3D from exactly the parts the package cuts:
+strongback, moulds on their legs, backbone and transom, then each plank folded
+on from flat — garboard first, port and starboard together — and finally off the
+moulds and turned over. Scrub the timeline or press **Build it**; drag to turn,
+scroll to zoom, click any part to see it flat with its station lines, as it comes
+off the sheet. The planks are translucent so the moulds stay visible through them.
+
+The planks fold **hinge by hinge**, the way paper and plywood actually bend. A
+straight-line blend from flat to curved would shrink the panel halfway through —
+it would look like the plywood stretching, which is exactly what a developed
+panel does not do. Every frame of the fold keeps every edge length.
+
+**The animation is not the check.** Folding a panel back onto the hull it was
+unrolled from lands perfectly every time — it is the same calculation run
+backwards, so it cannot find anything. What finds mistakes is comparing pieces
+made by **different parts of the program** where they have to meet:
+
+| check | compares | finds |
+|---|---|---|
+| transom | the expanded transom against the plank ends | a transom traced too narrow or too wide; one standing proud of planks developed inside it |
+| ends | where the planks stop against the centreline | a bow that does not close (centreline set to one side), or a hull open fore or aft |
+| moulds | the setup table against the moulds | moulds stood on the wrong legs |
+| backbone | the keel timber against the bottom planking | the two occupying the same space |
+| laps | the lap against the plank it lies on | a lap wider than the next plank; where laps must be gained |
+| girth, twist | the section against the flat plank, bay by bay | where flat ply will not lie, painted on the plank |
+| butts | joins in neighbouring planks | lined-up seams, drawn in red |
+| uncut | the boat against the cut sheets | a plank on the hull that is on no sheet |
+
+Each finding says how big it is and where; click it and the view goes there.
+**Paint the planks** colours each plank green-to-red by twist or girth shortfall
+(red is ⅛″), so the misfit is shown where it is rather than as one worst number.
+
+Two checks tested on real projects before they were trusted: on the Pooduck,
+the stem check reports the bow ending 6″ off the centreline, and setting the
+half-breadth datum to 6.1″ clears it — the same fix the plan needed. Set to
+−6.1″ instead, it doubles.
+
+The same findings appear in two other places. The **Guide** has a "Build it on
+screen" step listing them. The **package** carries them as warnings: `WILL NOT
+FIT` at the top of the list, then `FIT CHECK` and `BUILD NOTE`. The PDF now has a
+**Before you cut** page with every warning, and the zip's README lists the same
+ones. Twist, butt joins and oversize panels aren't repeated there, because the
+planking and the nest already report them.
+
+three.js is vendored in `vendor/` (r170, MIT) so the app still works offline, and
+it is only loaded when the Build tab opens.
+
 ### The transom
 
 A raked transom is **foreshortened in every view on the plan** — the body plan
@@ -870,8 +925,11 @@ npm run serve
 
 ## Not there yet
 
-- **Lap allowance.** Lapstrake panels come out as the landing-to-landing shape.
-  Add your own overlap — the tool doesn't know your lap width or bevel.
+- **The rest of the boat in the virtual build.** Thwarts, inwales, breasthook and
+  knees are not modelled, so the build stops at the shell, backbone and transom.
+- **Plywood stiffness.** The virtual build shows where flat ply will not lie, but
+  not where it will not BEND — paper takes any curve and 6 mm ply does not. A
+  minimum bend radius per material is the next check worth adding.
 - **True spiling.** Panels are developed, not spiled off a set-up hull. Cut one
   and offer it up before cutting the rest.
 - **Tracing in the body plan.** Sections are currently derived from the profile

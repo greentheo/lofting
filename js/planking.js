@@ -477,6 +477,10 @@ export function splitPanel(panel, maxLength, stations, opts = {}) {
       outline, edgeA: A, edgeB: B,
       fromStation: stations[start], toStation: stations[end],
       joinAt: end < last ? end : null,
+      // Which rungs of the developed strip this piece is - the same indices as
+      // the 3D landing curves it was unrolled from, so the piece can be put
+      // back on the hull vertex for vertex.
+      range: [start, end],
       length: Math.max(...us) - Math.min(...us),
       width: Math.max(...vs) - Math.min(...vs),
       stationMarks: A.map((q, i) => ({ a: q, b: B[i], station: stations[start + i] })),
@@ -559,6 +563,10 @@ export function buildPlanking(preparedSections, opts = {}) {
                      share: dev.perBay.length ? dev.distortion / dev.perBay.reduce((a, b) => a + b, 0) : 1 };
     }
     for (const note of dev.notes) warnings.push(`${s.name}: ${note}`);
+    // Kept on the strake so the misfit can be drawn where it is, bay by bay,
+    // instead of only as the single worst figure.
+    s.perBay = dev.perBay;
+    s.developed = dev.count;
     // What the plank below joined at, so this one can join somewhere else.
     const avoid = new Set(recentJoins.flat());
     const pieces = splitPanel(dev, usableStock(opts).length, stations, { avoid });

@@ -15,11 +15,14 @@ import { nestPartsShape } from './nesting.js';
 import { drawAssembly } from './assembly.js';
 import { sweepScales, frontier, scaleSteps, hullLength } from './scalesweep.js';
 import { downloadBlob } from './dxf.js';
+import { buildModel, settingsFrom } from './buildmodel.js';
+import { fitCheck } from './fitcheck.js';
+import { stationLabel } from './setup.js';
 import { norm, sub, dist, add, mul, dot, controlTangents } from './geom.js';
 
 // Bumped when the app changes. Shown on the Guide tab: browsers cache ES modules
 // aggressively, and "did that fix reach you?" is otherwise unanswerable.
-export const BUILD = '2026-08-26.01';
+export const BUILD = '2026-12-03.01';
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, attrs = {}, ...kids) => {
@@ -1121,22 +1124,9 @@ const slug = (s) => (s || 'plan').toLowerCase().replace(/[^a-z0-9]+/g, '-').repl
 // ─── CAD / sections ───────────────────────────────────────────────────────
 function cadOptions() {
   const o = S.project.output;
-  return {
-    scale: o.scale || 1,
-    plankThickness: o.plankThickness || 0,
-    mirror: !!o.mirrorSections,
-    units: o.dxfUnits || 'in',
-    unitMode: o.unitMode,
-    bottomStrakes: o.bottomStrakes || 1,
-    sideStrakes: o.sideStrakes || 1,
-    lap: o.lap || 0,
-    lapEdge: o.lapEdge || 'upper',
-    sheetLength: o.sheetLength || 96,
-    sheetWidth: o.sheetWidth || 48,
-    rotations: o.rotations ?? 4,
-    backboneThickness: o.backboneThickness ?? 0.75,
-    setupHeight: Number.isFinite(o.setupHeight) ? o.setupHeight : undefined,
-  };
+  // One reading of the saved settings, shared with the Guide's fit check, so
+  // the two can never be checking different boats.
+  return { ...settingsFrom(S.project), units: o.dxfUnits || 'in', unitMode: o.unitMode };
 }
 
 function refreshSections() {
@@ -2033,6 +2023,9 @@ function showTab(name) {
 }
 
 function renderGuide() {
+  // It builds and checks the whole boat now, so it is worked out when it is
+  // looked at - opening the tab renders it fresh.
+  if ($('.tab[data-tab="guide"]').hidden) return;
   const g = buildGuide(S.project, { hasImage: !!S.image });
 
   const pct = Math.round((g.doneCount / g.total) * 100);
@@ -2083,6 +2076,7 @@ $('#tabs').addEventListener('click', (e) => {
   if (b.dataset.tab === 'guide') renderGuide();
   if (b.dataset.tab === 'table') refreshTable();
   if (b.dataset.tab === 'sections') refreshSections();
+  if (b.dataset.tab === 'build') openBuild(); else closeBuild();
 });
 
 $('#in-name').addEventListener('input', (e) => { S.project.name = e.target.value; scheduleSave(); });
@@ -2271,3 +2265,195 @@ window.lofting = {
   if (S.image) showTab('setup');
   draw();
 })();
+
+
+// ─── virtual build ────────────────────────────────────────────────────────
+// three.js is 1.3 MB and only this tab needs it, so it is loaded the first time
+// the tab opens rather than holding up the app.
+const B = { viewer: null, model: null, findings: [], open: false };
+
+async function openBuild() {
+  B.open = true;
+  const host = $('#build-view');
+  host.hidden = false;
+  const fmt = (v) => formatLength(v, S.project.output.unitMode);
+  let model;
+  try {
+    model = buildModel(S.project, cadOptions());
+  } catch (err) {
+    console.error(err);
+    showBuildEmpty(`Could not build the model: ${err.message}`);
+    return;
+  }
+  B.model = model;
+  B.findings = fitCheck(model, { fmt });
+  renderBuildFindings();
+  showBuildPart(null);
+  if (!model.parts.some((p) => p.kind === 'panel' || p.kind === 'mold')) {
+    showBuildEmpty('Nothing to build yet — calibrate both views, set stations and trace the hull.');
+    return;
+  }
+  host.querySelector('.empty')?.remove();
+  if (!B.viewer) {
+    const { createViewer } = await import('./viewer3d.js');
+    B.viewer = createViewer(host, {
+      onSelect: (part) => showBuildPart(part),
+      onTime: showBuildTime,
+    });
+  }
+  if (!B.open) return;                       // the tab was left while three.js loaded
+  B.viewer.setModel(model);
+  $('#in-build-time').max = String(model.steps.length);
+  applyBuildOptions();
+  // Open on the finished hull, still on its moulds - the picture worth seeing
+  // first. "Build it" runs the whole sequence from the bare strongback.
+  B.viewer.setTime(Math.max(0, model.steps.length - 1));
+  B.viewer.start();
+}
+
+function closeBuild() {
+  B.open = false;
+  $('#build-view').hidden = true;
+  B.viewer?.stop();
+}
+
+function showBuildEmpty(text) {
+  const host = $('#build-view');
+  host.querySelector('.empty')?.remove();
+  host.append(el('div', { class: 'empty', text }));
+}
+
+function applyBuildOptions() {
+  if (!B.viewer) return;
+  B.viewer.setOption('moulds', $('#chk-build-moulds').checked);
+  B.viewer.setOption('labels', $('#chk-build-labels').checked);
+  B.viewer.setOption('joins', $('#chk-build-joins').checked);
+  B.viewer.setOption('curves', $('#chk-build-curves').checked);
+  B.viewer.setOption('oneSide', $('#chk-build-oneside').checked);
+  B.viewer.setOption('heat', $('#sel-build-heat').value);
+  B.viewer.setExplode(Number($('#in-explode').value));
+  $('#build-heat-key').hidden = !$('#sel-build-heat').value;
+}
+
+function showBuildTime(t, step) {
+  const slider = $('#in-build-time');
+  if (document.activeElement !== slider) slider.value = String(t);
+  $('#build-step').textContent = step && t > 0
+    ? `Step ${step.index + 1} of ${step.of}: ${step.title}`
+    : 'The bare strongback — press Build it.';
+  $('#btn-build-play').innerHTML = B.viewer?.playing ? '&#10073;&#10073; Pause' : '&#9654; Build it';
+}
+
+$('#in-build-time').addEventListener('input', (e) => {
+  B.viewer?.pause();
+  B.viewer?.setTime(Number(e.target.value));
+});
+$('#btn-build-play').addEventListener('click', () => {
+  if (!B.viewer) return;
+  if (B.viewer.playing) B.viewer.pause(); else B.viewer.play();
+  showBuildTime(B.viewer.getTime(), B.viewer.currentStep());
+});
+$('#btn-build-prev').addEventListener('click', () => {
+  if (!B.viewer) return;
+  B.viewer.pause();
+  B.viewer.setTime(Math.ceil(B.viewer.getTime() - 1e-6) - 1);
+});
+$('#btn-build-home').addEventListener('click', () => B.viewer?.home());
+$('#btn-build-next').addEventListener('click', () => {
+  if (!B.viewer) return;
+  B.viewer.pause();
+  B.viewer.setTime(Math.floor(B.viewer.getTime() + 1e-6) + 1);
+});
+for (const id of ['#chk-build-moulds', '#chk-build-labels', '#chk-build-joins', '#chk-build-curves',
+                  '#chk-build-oneside', '#sel-build-heat']) {
+  $(id).addEventListener('change', applyBuildOptions);
+}
+$('#in-explode').addEventListener('input', (e) => B.viewer?.setExplode(Number(e.target.value)));
+
+const LEVEL = { error: 'will not fit', warn: 'worth changing', note: 'good to know' };
+
+function renderBuildFindings() {
+  const host = $('#build-findings');
+  host.textContent = '';
+  if (!B.findings.length) {
+    host.append(el('div', { class: 'finding ok' },
+      el('b', { text: 'Everything meets.' }),
+      el('div', { class: 'd', text: 'Transom, stem, moulds, backbone and laps all agree with the '
+        + 'planks to within a thirty-second.' })));
+    return;
+  }
+  for (const f of B.findings) {
+    host.append(el('div', {
+      class: `finding ${f.level}`,
+      onclick: () => {
+        B.viewer?.flyTo(f.at);
+        const id = f.parts?.[0];
+        if (id) {
+          B.viewer?.select(id);
+          showBuildPart(B.model.parts.find((p) => p.id === id));
+        }
+      },
+    },
+    el('div', {}, el('span', { class: 'lv', text: LEVEL[f.level] }), el('b', { text: f.title })),
+    el('div', { class: 'd', text: f.text })));
+  }
+}
+
+/** The clicked part, flat, as it comes off the sheet. */
+function showBuildPart(part) {
+  const cv = $('#build-part');
+  const info = $('#build-part-info');
+  const title = $('#build-part-title');
+  const r = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round((r.width || 300) * dpr));
+  cv.height = Math.max(1, Math.round((r.height || 170) * dpr));
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const W = cv.width / dpr, H = cv.height / dpr;
+  g.clearRect(0, 0, W, H);
+  if (!part) {
+    title.textContent = 'Click a part';
+    info.textContent = 'Its flat shape, as it comes off the sheet, shows here.';
+    return;
+  }
+  title.textContent = part.name + (part.side ? ` (${part.side === 'port' ? 'port' : 'starboard'})` : '');
+  const about = B.findings.filter((f) => f.parts?.includes(part.id)).map((f) => f.title);
+  info.textContent = [...(part.notes || []), ...about.map((t) => `⚑ ${t}`)].join(' · ');
+  if (!part.flat) return;
+
+  let outline = part.flat;
+  const lines = [];
+  if (part.kind === 'panel') {
+    const m = part.rungs;
+    outline = [...part.flat.slice(0, m), ...part.flat.slice(m).reverse()];
+    for (let i = 0; i < m; i++) lines.push({ a: part.flat[i], b: part.flat[m + i], label: stationLabel(part.stations[i]) });
+  }
+  const us = outline.map((q) => q.u), vs = outline.map((q) => q.v);
+  const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
+  const k = Math.min((W - 24) / Math.max(1e-6, u1 - u0), (H - 30) / Math.max(1e-6, v1 - v0));
+  const X = (u) => 12 + (u - u0) * k + ((W - 24) - (u1 - u0) * k) / 2;
+  const Y = (v) => H - 18 - (v - v0) * k - ((H - 30) - (v1 - v0) * k) / 2;
+  g.fillStyle = 'rgba(0,194,255,.12)';
+  g.strokeStyle = '#00c2ff';
+  g.lineWidth = 1.5;
+  g.beginPath();
+  outline.forEach((q, i) => (i ? g.lineTo(X(q.u), Y(q.v)) : g.moveTo(X(q.u), Y(q.v))));
+  g.closePath(); g.fill(); g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,.45)';
+  g.fillStyle = '#dfe6f0';
+  g.font = '10px -apple-system, sans-serif';
+  g.lineWidth = 1;
+  let clearOf = -Infinity;
+  for (const l of lines) {
+    g.beginPath(); g.moveTo(X(l.a.u), Y(l.a.v)); g.lineTo(X(l.b.u), Y(l.b.v)); g.stroke();
+    // Where stations crowd together at an end, a label that would sit on top
+    // of the last one says nothing - the line is still drawn.
+    const x = X(l.a.u) + 2;
+    if (x < clearOf) continue;
+    g.fillText(l.label, x, Y(l.a.v) + 12);
+    clearOf = x + g.measureText(l.label).width + 4;
+  }
+  g.fillStyle = '#8794a8';
+  g.fillText(`${formatLength(u1 - u0, S.project.output.unitMode)} × ${formatLength(v1 - v0, S.project.output.unitMode)}`, 12, 12);
+}

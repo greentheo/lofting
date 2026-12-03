@@ -19,6 +19,7 @@ import { assemblyOutlines, explodedLayout } from './assembly.js';
 import { nestPartsShape } from './nesting.js';
 import { buildTable, cellText, toCSV } from './offsets.js';
 import { strongbackTable } from './setup.js';
+import { checkProject } from './fitcheck.js';
 import { centrelineDrift } from './sections.js';
 import { unplaceable } from './labels.js';
 import { dxfDocument, polyline, text as dxfText, zipStore } from './dxf.js';
@@ -88,6 +89,19 @@ export function buildPackage(project, opts = {}) {
       + `bow — which also makes the beam wrong by twice it. Set a datum offset of `
       + `${formatLength(drift.drift, project.output.unitMode)} on the half-breadth view.`);
   }
+
+  // What the virtual build found where pieces made by different code meet -
+  // a transom proud of the planks, moulds on the wrong legs, laps to gain. It
+  // belongs in the package because the package is what goes to the bench.
+  const fit = checkProject(project, settings, {
+    fmt: (v) => formatLength(v, project.output.unitMode), forPackage: true });
+  // What will not fit goes to the top of the list; the rest after the others.
+  const fitFirst = [];
+  for (const f of fit.findings) {
+    const tag = f.level === 'error' ? 'WILL NOT FIT' : f.level === 'warn' ? 'FIT CHECK' : 'BUILD NOTE';
+    (f.level === 'error' ? fitFirst : warnings).push(`${tag} — ${f.title}. ${f.text}`);
+  }
+  warnings.unshift(...fitFirst);
 
   // A label that would not fit on its part was left off rather than written
   // into the offcut. That is the right call, and it still has to be said.
@@ -379,7 +393,8 @@ function offsetPages(pkg) {
 
 function setupRows(pkg) {
   return strongbackTable(pkg.project,
-    { scale: pkg.settings.scale, setupHeight: pkg.settings.setupHeight });
+    { scale: pkg.settings.scale, setupHeight: pkg.settings.setupHeight,
+      plankThickness: pkg.settings.plankThickness });
 }
 
 function setupPages(pkg) {
@@ -596,10 +611,10 @@ function contentsPages(pkg, manifest) {
       + `${pkg.unitLabel(pkg.settings.sheetWidth)} x ${pkg.unitLabel(pkg.settings.sheetLength)} stock.` : '',
     nest.oversize.length ? `${nest.oversize.length} part(s) do not fit the stock at all.` : '',
     'CHECK THE SCALE BAR ON EVERY PAGE WITH A RULER BEFORE YOU TRUST A PRINT.',
-    ...pkg.warnings.slice(0, 4),
+    pkg.warnings.length ? `${pkg.warnings.length} warning(s) follow on the next page — read them before cutting.` : '',
   ].filter(Boolean).join('  ');
 
-  return layoutTable({
+  const pages = layoutTable({
     title: `${pkg.project.name} — contents`,
     subtitle: 'This PDF and the .zip export are the same package in two formats. '
       + 'Anything that appears in only one of them says so below, and why.',
@@ -608,6 +623,22 @@ function contentsPages(pkg, manifest) {
     note,
     paper: pkg.settings.paper,
   }).pages;
+
+  // Every warning, not the first few. The README in the zip lists them all, and
+  // the virtual build's findings made the list long enough that a contents
+  // footnote was quietly dropping the ones that matter most - so they get a
+  // page of their own, as table rows that wrap and run onto a second page.
+  if (pkg.warnings.length) {
+    pages.push(...layoutTable({
+      title: 'Before you cut',
+      subtitle: 'Everything the package found worth saying, in the order it was found. The same '
+        + 'list is in README.txt in the .zip.',
+      head: ['', 'Warning'],
+      rows: pkg.warnings.map((w, i) => [String(i + 1), w]),
+      paper: pkg.settings.paper,
+    }).pages);
+  }
+  return pages;
 }
 
 function readme(pkg, manifest) {

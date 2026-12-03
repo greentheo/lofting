@@ -1,0 +1,394 @@
+// The virtual build: does every part go back where it came from, and do the
+// checks find mistakes?
+//
+// Two very different kinds of test. The fold and the model are tested on cases
+// with an exact answer - a flat plate, a cylinder, a mirror image. The checks
+// are tested by MUTATION: a project with a known mistake put into it on
+// purpose, and the check has to name it, at roughly the right size. A check
+// that has never been seen to fail has not been tested.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { Project } from '../js/model.js';
+import { Calibration } from '../js/geom.js';
+import { buildModel } from '../js/buildmodel.js';
+import { fitCheck } from '../js/fitcheck.js';
+import { stripTriangles, prepareFold, foldLocal, foldPositions, stagingPose } from '../js/fold.js';
+import { strongbackTable } from '../js/setup.js';
+
+// ─── fold: exact cases ────────────────────────────────────────────────────
+
+const d3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const edgesOf = (tris) => tris.flatMap(([a, b, c]) => [[a, b], [b, c], [c, a]]);
+
+/** A strip of m rungs: edge A and edge B, flat and on some surface. */
+function strip(m, surf) {
+  const A = [], B = [], fa = [], fb = [];
+  for (let i = 0; i < m; i++) {
+    A.push(surf(i, 0)); B.push(surf(i, 1));
+  }
+  return { target: [...A, ...B], m, fa, fb };
+}
+
+test('a flat plate folds to itself, with nothing to turn', () => {
+  const m = 6;
+  const flat = [...Array.from({ length: m }, (_, i) => ({ u: i * 10, v: 0 })),
+                ...Array.from({ length: m }, (_, i) => ({ u: i * 10, v: 8 }))];
+  const target = flat.map((p) => ({ x: p.u, y: p.v, z: 0 }));
+  const f = prepareFold(flat, target, stripTriangles(m));
+  assert.ok(f.steps.every((s) => Math.abs(s.theta) < 1e-12), 'a flat plate has no hinges to turn');
+  const P = foldPositions(f, 1);
+  target.forEach((t, i) => assert.ok(Math.hypot(P[i * 3] - t.x, P[i * 3 + 1] - t.y, P[i * 3 + 2] - t.z) < 1e-9));
+});
+
+test('a cylinder strip folds onto the cylinder exactly, and never stretches on the way', () => {
+  // A strip running ACROSS a cylinder of radius 30: the flat panel is a
+  // rectangle, and on the hull it wraps through 60 degrees.
+  const R = 30, m = 9, W = 12, arc = Math.PI / 3;
+  // Rungs are joined by straight chords on the hull, so the flat strip is
+  // spaced by chord, not by arc - that is the exact development.
+  const chord = 2 * R * Math.sin(arc / (m - 1) / 2);
+  const flat = [], target = [];
+  for (const e of [0, 1]) {
+    for (let i = 0; i < m; i++) {
+      const s = (arc * R * i) / (m - 1);
+      flat.push({ u: i * chord, v: e * W });
+      target.push({ x: R * Math.sin(s / R), y: e * W, z: R * (1 - Math.cos(s / R)) });
+    }
+  }
+  const tris = stripTriangles(m);
+  const f = prepareFold(flat, target, tris);
+  assert.ok(f, 'the cylinder strip should prepare');
+
+  // Isometric at every stage: no edge ever changes length mid-fold.
+  for (const t of [0, 0.13, 0.5, 0.77, 1]) {
+    const P = foldLocal(f, t);
+    for (const [a, b] of edgesOf(tris)) {
+      const want = Math.hypot(flat[a].u - flat[b].u, flat[a].v - flat[b].v);
+      assert.ok(Math.abs(d3(P[a], P[b]) - want) < 1e-9, `edge ${a}-${b} stretched at t=${t}`);
+    }
+  }
+  // And it ends where the hull is.
+  const P = foldPositions(f, 1);
+  target.forEach((q, i) => assert.ok(Math.hypot(P[i * 3] - q.x, P[i * 3 + 1] - q.y, P[i * 3 + 2] - q.z) < 1e-9,
+    `vertex ${i} missed the cylinder`));
+});
+
+test('a straight-line blend would shrink the panel; the fold does not', () => {
+  // The reason the fold exists. Halfway along a straight-line blend from flat
+  // to wrapped, a cylinder strip is measurably SHORTER - it looks like the
+  // plywood stretching back. Hinge folding keeps every length.
+  const R = 10, m = 13, arc = Math.PI;
+  const flat = [], target = [];
+  for (const e of [0, 1]) {
+    for (let i = 0; i < m; i++) {
+      const s = (arc * R * i) / (m - 1);
+      flat.push({ u: s, v: e * 5 });
+      target.push({ x: R * Math.sin(s / R), y: e * 5, z: R * (1 - Math.cos(s / R)) });
+    }
+  }
+  const f = prepareFold(flat, target, stripTriangles(m));
+  const P = foldLocal(f, 0.5);
+  const pose = foldPositions(f, 0.5);
+  let foldLen = 0, lerpLen = 0;
+  const T = foldPositions(f, 1);
+  for (let i = 1; i < m; i++) {
+    foldLen += d3(P[i], P[i - 1]);
+    const mid = (k) => [(flat[k].u + T[k * 3]) / 2, (flat[k].v + T[k * 3 + 1]) / 2, T[k * 3 + 2] / 2];
+    lerpLen += d3(mid(i), mid(i - 1));
+  }
+  assert.ok(Math.abs(foldLen - arc * R) < 1e-6, `fold kept the length: ${foldLen}`);
+  assert.ok(lerpLen < arc * R * 0.97, `a lerp would have shrunk it to ${lerpLen} of ${arc * R}`);
+  assert.ok(pose.length === m * 2 * 3);
+});
+
+test('the mirror-image side folds from the same cut shape', () => {
+  // Port and starboard planks are one outline, flipped over. The fold must
+  // reach the mirrored hull without a reflected panel.
+  const m = 7;
+  const flat = [], port = [];
+  for (const e of [0, 1]) {
+    for (let i = 0; i < m; i++) {
+      flat.push({ u: i * 8, v: e * 6 });
+      port.push({ x: i * 8, y: 10 + e * 6 * Math.cos(0.4 + i * 0.05), z: e * 6 * Math.sin(0.4 + i * 0.05) });
+    }
+  }
+  // Not quite developable, so build the flat from the target the way the
+  // planking does: only need SOME strip whose chain triangles match.
+  const tris = stripTriangles(m);
+  for (const sign of [1, -1]) {
+    const target = port.map((q) => ({ ...q, y: sign * q.y }));
+    // Lay the chain flat exactly, triangle by triangle.
+    const F = layFlat(target, tris, m);
+    const f = prepareFold(F, target, tris);
+    const P = foldPositions(f, 1, stagingPose({ x0: 0, y: 30 * sign, z: 50, side: sign }));
+    target.forEach((q, i) => assert.ok(Math.hypot(P[i * 3] - q.x, P[i * 3 + 1] - q.y, P[i * 3 + 2] - q.z) < 1e-8,
+      `side ${sign}: vertex ${i} missed`));
+  }
+});
+
+/** Unroll a strip exactly along its chain triangles (the developStrip rule). */
+function layFlat(T, tris, m) {
+  const d = (a, b) => Math.hypot(T[a].x - T[b].x, T[a].y - T[b].y, T[a].z - T[b].z);
+  const F = new Array(T.length);
+  F[0] = { u: 0, v: 0 };
+  F[m] = { u: 0, v: d(0, m) };
+  for (const [a, b, c] of tris) {
+    // c is the new vertex; a and b are placed.
+    if (F[c]) continue;
+    const r0 = d(a, c), r1 = d(b, c);
+    const dx = F[b].u - F[a].u, dy = F[b].v - F[a].v, D = Math.hypot(dx, dy);
+    const aa = (r0 * r0 - r1 * r1 + D * D) / (2 * D);
+    const h = Math.sqrt(Math.max(0, r0 * r0 - aa * aa));
+    const mx = F[a].u + (aa * dx) / D, my = F[a].v + (aa * dy) / D;
+    const c1 = { u: mx + (h * dy) / D, v: my - (h * dx) / D };
+    const c2 = { u: mx - (h * dy) / D, v: my + (h * dx) / D };
+    F[c] = c1.u >= c2.u ? c1 : c2;
+  }
+  return F;
+}
+
+// ─── a skiff with a raked transom and a stem ──────────────────────────────
+
+const STATIONS = Array.from({ length: 9 }, (_, i) => i * 20);
+const STEM_X = 170;
+const w = (x) => (x <= 60 ? 1 - 0.15 * ((60 - x) / 60) ** 2
+  : Math.sqrt(Math.max(0, 1 - ((x - 60) / (STEM_X - 60)) ** 2)));
+const LINES = {
+  sheerH: (x) => 24 + 6 * ((x - 80) / 90) ** 2,
+  chineH: (x) => 7 + 6 * (x / STEM_X) ** 3,
+  keelH: (x) => 2 + 10 * (x / STEM_X) ** 4,
+  sheerB: (x) => 24 * w(x),
+  chineB: (x) => 18 * w(x),
+};
+
+const px = (X, H) => [X, 1000 - H];
+const pxPlan = (X, B) => [X, 2000 - B];
+
+function skiff({ planOffset = 0, transomPlan = null, stem = true } = {}) {
+  const p = new Project();
+  const prof = p.views.find((v) => v.type === 'profile');
+  const plan = p.views.find((v) => v.type === 'halfbreadth');
+  prof.calibration = new Calibration({ origin: [0, 1000], xRef: [1000, 1000], xRefDist: 1000 });
+  plan.calibration = new Calibration({ origin: [0, 2000], xRef: [1000, 2000], xRefDist: 1000 });
+  p.setStations(STATIONS.map((x, i) => ({ name: String(i), x })));
+  // Every 2", so a sample lands exactly on the stem where the plan closes.
+  const xs = Array.from({ length: 89 }, (_, i) => -4 + i * 2);      // -4 .. 172
+  const trace = (view, name, fn, map) =>
+    Object.assign(p.addCurve(view.id, name), { points: xs.map((x) => map(x, fn(x))) });
+  trace(prof, 'Sheer', LINES.sheerH, px);
+  trace(prof, 'Chine', LINES.chineH, px);
+  trace(prof, 'Keel / rabbet', LINES.keelH, px);
+  // A centreline clicked to one side moves every half-breadth by the same amount.
+  trace(plan, 'Sheer', (x) => LINES.sheerB(x) + planOffset, pxPlan);
+  trace(plan, 'Chine', (x) => LINES.chineB(x) + planOffset, pxPlan);
+  // The transom rakes aft: foot at x = 6, head at x = -2.
+  Object.assign(p.addCurve(prof.id, 'Transom'), { points: [px(6, 0), px(2, 20), px(-2, 40)] });
+  if (transomPlan) {
+    Object.assign(p.addCurve(plan.id, 'Transom'),
+      { points: Array.from({ length: 9 }, (_, i) => { const x = 6 - i; return pxPlan(x, transomPlan(x)); }) });
+  }
+  if (stem) Object.assign(p.addCurve(prof.id, 'Stem'), { points: [px(STEM_X, 0), px(STEM_X, 20), px(STEM_X, 40)] });
+  return p;
+}
+
+const OPTS = { scale: 1, sheetLength: 192, sheetWidth: 48 };
+const errors = (fs) => fs.filter((f) => f.level === 'error');
+
+test('every panel is the same shape cut as it is on the hull, edge for edge', () => {
+  const m = buildModel(skiff(), OPTS);
+  const panels = m.parts.filter((p) => p.kind === 'panel');
+  assert.ok(panels.length >= 4, `expected bottom and side, both sides: ${panels.map((p) => p.id)}`);
+  for (const p of panels) {
+    for (const [a, b] of edgesOf(p.tris)) {
+      const flat = Math.hypot(p.flat[a].u - p.flat[b].u, p.flat[a].v - p.flat[b].v);
+      const hull = Math.hypot(p.target[a].x - p.target[b].x, p.target[a].y - p.target[b].y,
+                              p.target[a].z - p.target[b].z);
+      assert.ok(Math.abs(flat - hull) < 1e-9, `${p.id}: edge ${a}-${b} is ${flat} cut and ${hull} on the boat`);
+    }
+  }
+});
+
+test('both sides are built, and they are mirror images', () => {
+  const m = buildModel(skiff(), OPTS);
+  const port = m.parts.filter((p) => p.kind === 'panel' && p.side === 'port');
+  const stbd = m.parts.filter((p) => p.kind === 'panel' && p.side === 'stbd');
+  assert.equal(port.length, stbd.length);
+  for (const p of port) {
+    const q = stbd.find((s) => s.name === p.name);
+    assert.ok(q, `no starboard twin for ${p.name}`);
+    p.target.forEach((t, i) => assert.ok(Math.abs(t.y + q.target[i].y) < 1e-12 && t.x === q.target[i].x));
+    assert.deepEqual(p.flat, q.flat, 'one cut shape serves both sides');
+  }
+});
+
+test('the planks run to the transom and the stem, not just station to station', () => {
+  const m = buildModel(skiff(), OPTS);
+  const xs = m.parts.filter((p) => p.kind === 'panel').flatMap((p) => p.target.map((q) => q.x));
+  assert.ok(Math.min(...xs) < STATIONS[0] + 6.5, `planks stop at ${Math.min(...xs)}`);
+  assert.ok(Math.max(...xs) > STEM_X - 1, `planks stop at ${Math.max(...xs)}, short of the stem`);
+});
+
+test('the timeline goes up the way the boat does', () => {
+  const m = buildModel(skiff(), OPTS);
+  const ids = m.steps.map((s) => s.id);
+  assert.equal(ids[0], 'strongback');
+  assert.equal(ids[1], 'moulds');
+  assert.ok(ids.indexOf('backbone') < ids.indexOf('plank-bottom'));
+  assert.ok(ids.indexOf('plank-bottom') < ids.indexOf('plank-side'), 'garboard first, sheer last');
+  assert.equal(ids[ids.length - 1], 'turn');
+  const placed = new Set(m.steps.flatMap((s) => s.parts));
+  for (const p of m.parts) assert.ok(placed.has(p.id), `${p.id} is never put on the boat`);
+  assert.ok(m.steps.find((s) => s.id === 'backbone').parts.includes('transom'));
+});
+
+test('moulds stand at their station, on legs reaching up to the strongback', () => {
+  const m = buildModel(skiff(), OPTS);
+  const moulds = m.parts.filter((p) => p.kind === 'mold');
+  assert.equal(moulds.length, STATIONS.length);
+  for (const q of moulds) {
+    assert.ok(q.target.every((t) => t.x === q.x), `${q.id} is not flat at its station`);
+    for (const leg of q.legs) assert.ok(leg.z0 === m.setupHeight && leg.z1 < leg.z0);
+  }
+});
+
+// ─── the checks, by mutation ──────────────────────────────────────────────
+
+test('a clean skiff builds with nothing that will not fit', () => {
+  const fs = fitCheck(buildModel(skiff(), OPTS));
+  assert.deepEqual(errors(fs).map((f) => f.title), []);
+});
+
+test('a transom traced too narrow in the plan: the planks overhang it, and by how much', () => {
+  // The true edge, then the same thing an inch narrower all the way up.
+  const good = (x) => {
+    const z = (6 - x) * 5;                 // the face is x = 6 - z/5
+    return z < LINES.chineH(0) ? 18 * w(0) : 18 * w(0) + (24 - 18) * w(0) * (z - LINES.chineH(0)) / (LINES.sheerH(0) - LINES.chineH(0));
+  };
+  const fs = fitCheck(buildModel(skiff({ transomPlan: (x) => good(x) - 1 }), OPTS));
+  const over = fs.filter((f) => f.check === 'transom' && /overhang/.test(f.title));
+  assert.ok(over.length, `no overhang named: ${fs.map((f) => f.title).join(' | ')}`);
+  const worst = Math.max(...over.map((f) => f.size));
+  assert.ok(worst > 0.6 && worst < 1.5, `overhang should be about 1", got ${worst}`);
+});
+
+test('plank thickness: transom proud and the keel sharing space with the bottom, each by about that', () => {
+  const t = 0.25;
+  const fs = fitCheck(buildModel(skiff(), { ...OPTS, plankThickness: t }));
+  const proud = fs.filter((f) => f.check === 'transom' && /proud/.test(f.title));
+  assert.ok(proud.length, `transom not reported proud: ${fs.map((f) => f.title).join(' | ')}`);
+  assert.ok(proud.every((f) => f.size < t * 1.6), proud.map((f) => f.size).join(','));
+  assert.ok(proud.some((f) => /plane the transom/.test(f.text)), 'should recognise the plank thickness');
+  const keel = fs.find((f) => f.check === 'backbone');
+  assert.ok(keel && Math.abs(keel.size - t) < 0.05, `keel overlap ${keel && keel.size}`);
+});
+
+test('legs worked from the hull line instead of the mould are caught, mould by mould', () => {
+  // The bug the virtual build found on its first real project: legs computed
+  // from the hull's sheer, moulds cut to the inside of the planking. Put it
+  // back and the check must name it.
+  const p = skiff();
+  const t = 0.375;
+  const m = buildModel(p, { ...OPTS, plankThickness: t });
+  assert.ok(m.parts.filter((q) => q.kind === 'mold').every((q) => Math.abs(q.shift) < 1e-9),
+    'with the fix in, every mould stands on its mark');
+  const old = strongbackTable(p, { scale: 1, setupHeight: m.setupHeight });   // no plank thickness
+  for (const q of m.parts.filter((r) => r.kind === 'mold')) {
+    const row = old.rows.find((r) => String(r.station) === String(q.station));
+    q.shift = row.sheerZ - q.topV;
+  }
+  const f = fitCheck(m).find((x) => x.check === 'setup');
+  assert.ok(f, 'the leg mismatch went unreported');
+  assert.equal(f.level, 'error');
+  assert.ok(f.size > 0.02 && f.size < t, `size ${f.size}`);
+  assert.match(f.text, /STN \d+ (shorter|longer) by/);
+});
+
+test('a half-breadth centreline set off to one side: the stem never closes', () => {
+  const fs = fitCheck(buildModel(skiff({ planOffset: 1 }), OPTS));
+  const f = fs.find((x) => x.check === 'ends' && /stem/.test(x.title));
+  assert.ok(f, fs.map((x) => x.title).join(' | '));
+  assert.ok(Math.abs(f.size - 1) < 0.3, `should be about 1": ${f.size}`);
+});
+
+test('no stem traced: the bow is open, and it says what to trace', () => {
+  const fs = fitCheck(buildModel(skiff({ stem: false }), OPTS));
+  const f = fs.find((x) => x.check === 'ends' && /bow is open/.test(x.title));
+  assert.ok(f, fs.map((x) => x.title).join(' | '));
+  assert.match(f.text, /Stem/);
+});
+
+test('laps: gained at the stem and transom, an error where wider than the plank', () => {
+  const small = fitCheck(buildModel(skiff(), { ...OPTS, lap: 0.75 }));
+  for (const where of ['stem', 'transom']) {
+    assert.ok(small.some((f) => f.check === 'laps' && f.level === 'note' && f.title.includes(where)),
+      `the ${where} should call for a gain: ${small.map((f) => f.title).join(' | ')}`);
+  }
+  assert.ok(!fitCheck(buildModel(skiff(), OPTS)).some((f) => f.check === 'laps'), 'no lap, no gain');
+  assert.ok(!errors(small).some((f) => f.check === 'laps'), 'a sane lap is not an error amidships');
+
+  const huge = fitCheck(buildModel(skiff(), { ...OPTS, lap: 18 }));
+  const f = huge.find((x) => x.check === 'laps' && x.level === 'error');
+  assert.ok(f, huge.map((x) => x.title).join(' | '));
+  assert.ok(f.size > 0, 'with its size');
+});
+
+test('every finding says where it is, so the view can go there', () => {
+  const fs = fitCheck(buildModel(skiff({ planOffset: 1 }), { ...OPTS, plankThickness: 0.25, lap: 0.75 }));
+  assert.ok(fs.length >= 3);
+  for (const f of fs) {
+    assert.ok(f.at && [f.at.x, f.at.y, f.at.z].every(Number.isFinite), `${f.title}: no location`);
+    assert.ok(Number.isFinite(f.size) && f.size > 0, `${f.title}: no size`);
+    assert.ok(['error', 'warn', 'note'].includes(f.level));
+  }
+});
+
+// ─── the findings reach the Guide and the package ─────────────────────────
+
+test('the Guide has a build step, and it says when something will not fit', async () => {
+  const { buildGuide } = await import('../js/guide.js');
+  const clean = buildGuide(skiff(), { hasImage: true }).steps.find((s) => s.id === 'build');
+  assert.ok(clean, 'no build step in the Guide');
+  assert.equal(clean.tab, 'build');
+  assert.equal(clean.state, 'done', clean.detail);
+
+  const p = skiff({ transomPlan: (x) => 18 * w(0) - 1 + (6 - x) * 0.2 });
+  const bad = buildGuide(p, { hasImage: true }).steps.find((s) => s.id === 'build');
+  assert.equal(bad.state, 'warn');
+  assert.ok(bad.items.some((i) => /overhang the transom/.test(i.label)), bad.items.map((i) => i.label).join(' | '));
+});
+
+test('a half-traced project gives the Guide an optional build step, not an error', async () => {
+  const { buildGuide } = await import('../js/guide.js');
+  const step = buildGuide(new Project(), { hasImage: false }).steps.find((s) => s.id === 'build');
+  assert.equal(step.state, 'optional');
+});
+
+test('the package warns about what will not fit, once, without repeating the planking', async () => {
+  const { buildPackage } = await import('../js/packages.js');
+  const p = skiff({ transomPlan: (x) => 18 * w(0) - 1 + (6 - x) * 0.2 });
+  const pkg = buildPackage(p, { ...OPTS, plankThickness: 0.25, lap: 0.75 });
+  const fit = pkg.warnings.filter((x) => /^(WILL NOT FIT|FIT CHECK|BUILD NOTE) — /.test(x));
+  assert.ok(fit.some((x) => /^WILL NOT FIT — Planks overhang the transom/.test(x)), fit.join('\n'));
+  assert.ok(fit.some((x) => /^FIT CHECK — The keel timber/.test(x)), fit.join('\n'));
+  assert.ok(fit.some((x) => /^BUILD NOTE — Gain the laps/.test(x)), fit.join('\n'));
+  // Twist and butt joins are already in the planking's own warnings.
+  assert.ok(!fit.some((x) => /twists|butt joins line up/.test(x)), 'said twice');
+});
+
+test('every warning reaches the PDF, not just the first few, misfits first', async () => {
+  const { buildBookPdf } = await import('../js/packages.js');
+  const p = skiff({ transomPlan: (x) => 18 * w(0) - 1 + (6 - x) * 0.2 });
+  const pdf = buildBookPdf(p, { ...OPTS, plankThickness: 0.25, lap: 0.75 });
+  assert.ok(pdf.warnings.length > 4, `want a long list to test with: ${pdf.warnings.length}`);
+  assert.match(pdf.warnings[0], /^WILL NOT FIT/, 'what will not fit is read first');
+  const text = pdf.contents.flatMap((pg) => [...pg.content.matchAll(/\((.*?)\) Tj/g)].map((m) => m[1]))
+    .join(' ').replace(/\s+/g, ' ');
+  assert.match(text, /Before you cut/);
+  for (const wn of pdf.warnings) {
+    // The opening words of each, as wrapped onto the page.
+    const head = wn.split(/\s+/).slice(0, 4).join(' ').replace(/[^\x20-\x7e]/g, '').slice(0, 20);
+    assert.ok(text.includes(head.split(' ')[0]), `missing from the PDF: ${wn.slice(0, 60)}`);
+  }
+  assert.ok(text.includes('BUILD NOTE'), 'the last of the list made it onto the page');
+});

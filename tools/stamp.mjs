@@ -43,15 +43,33 @@ export function stampToken() {
   h.update(buildVersion());
   for (const f of modules) { h.update(f); h.update(readFileSync(join(root, 'js', f))); }
   h.update(readFileSync(join(root, 'css', 'app.css')));
+  // The vendored libraries are pinned, but pinned is a promise about intent,
+  // not about the bytes: an upgrade dropped into vendor/ is a different file at
+  // the same URL, and a cached copy of the old one would be served without a
+  // word. Hashed like everything else, it cannot be.
+  for (const f of vendorFiles()) { h.update(f); h.update(readFileSync(join(root, 'vendor', f))); }
   return `${buildVersion()}.${h.digest('hex').slice(0, 8)}`;
 }
+
+/** Third-party modules kept in the repo, so the app still works offline. */
+export function vendorFiles() {
+  try {
+    return readdirSync(join(root, 'vendor')).filter((f) => f.endsWith('.js')).sort();
+  } catch { return []; }
+}
+
+// Bare specifiers the vendored code imports by name. OrbitControls says
+// `from 'three'`, as every three.js addon does, so the map must answer it.
+const VENDOR_NAMES = { 'three.module.js': 'three', 'OrbitControls.js': 'three/addons/OrbitControls.js' };
 
 export function stampedHtml() {
   const v = stampToken();
   const modules = readdirSync(join(root, 'js'))
     .filter((f) => f.endsWith('.js')).sort();
   const map = { imports: Object.fromEntries(
-    modules.map((f) => [`./js/${f}`, `./js/${f}?v=${v}`])) };
+    [...modules.map((f) => [`./js/${f}`, `./js/${f}?v=${v}`]),
+     ...vendorFiles().filter((f) => VENDOR_NAMES[f])
+       .map((f) => [VENDOR_NAMES[f], `./vendor/${f}?v=${v}`])]) };
 
   let out = readFileSync(html, 'utf8');
   out = out.replace(/<link rel="stylesheet" href="css\/app\.css[^"]*">/,

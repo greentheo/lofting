@@ -11,7 +11,7 @@
 // under each mould therefore differ - which is precisely the number a builder
 // needs and no drawing states outright.
 
-import { buildSections } from './sections.js';
+import { buildSections, offsetSection } from './sections.js';
 
 /**
  * @param {object} project
@@ -21,7 +21,7 @@ import { buildSections } from './sections.js';
  * @returns {{setupHeight, rows, chosen, warnings}}
  */
 export function strongbackTable(project, opts = {}) {
-  const { scale = 1, clearance = 6 } = opts;
+  const { scale = 1, clearance = 6, plankThickness = 0 } = opts;
   const { sections } = buildSections(project);
   const warnings = [];
 
@@ -31,7 +31,13 @@ export function strongbackTable(project, opts = {}) {
   }
 
   const rows = usable.map((s) => {
-    const zs = s.points.map((p) => p.z * scale);
+    // Measured on the MOULD, not on the hull line. A mould is cut to the inside
+    // of the planking, and on a flared side that offset moves its sheer corner
+    // up as well as in - so a leg worked out from the hull's sheer stands the
+    // mould a fraction of the plank thickness off its mark. Found by the
+    // virtual build, which stands the moulds on these legs and measures.
+    const pts = plankThickness ? offsetSection(s.points, plankThickness / scale) : s.points;
+    const zs = pts.map((p) => p.z * scale);
     // Inverted, the SHEER is the lowest edge of the mould and the keel the
     // highest - the reverse of how the section reads on the drawing.
     const sheerZ = Math.max(...zs);
