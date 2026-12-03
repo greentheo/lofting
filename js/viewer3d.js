@@ -20,6 +20,44 @@ const COLORS = {
   mold: 0xc9a46a, backbone: 0x9a6a3c, transom: 0xb98a52, strongback: 0x6b5b4a,
   leg: 0x8c7a62, select: 0xff3d8b, lined: 0xff3b30, join: 0xffd24d, curve: 0xffffff,
 };
+/**
+ * A thin surface given a thickness: the surface itself, a copy moved along
+ * its normals, and the walls round its boundary between them. Vertices
+ * 0..n-1 are the surface, n..2n-1 the copy.
+ */
+function shellIndex(tris, loop, n) {
+  const idx = [];
+  for (const [a, b, c] of tris) idx.push(a, b, c);
+  for (const [a, b, c] of tris) idx.push(c + n, b + n, a + n);
+  for (let i = 0; i < loop.length; i++) {
+    const a = loop[i], b = loop[(i + 1) % loop.length];
+    idx.push(a, b, b + n, a, b + n, a + n);
+  }
+  return idx;
+}
+
+/** Area-weighted vertex normals of a triangle mesh, from flat xyz positions. */
+function vertexNormals(P, tris, n) {
+  const N = new Float64Array(n * 3);
+  for (const [a, b, c] of tris) {
+    const ux = P[b * 3] - P[a * 3], uy = P[b * 3 + 1] - P[a * 3 + 1], uz = P[b * 3 + 2] - P[a * 3 + 2];
+    const vx = P[c * 3] - P[a * 3], vy = P[c * 3 + 1] - P[a * 3 + 1], vz = P[c * 3 + 2] - P[a * 3 + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (const k of [a, b, c]) { N[k * 3] += nx; N[k * 3 + 1] += ny; N[k * 3 + 2] += nz; }
+  }
+  for (let k = 0; k < n; k++) {
+    const l = Math.hypot(N[k * 3], N[k * 3 + 1], N[k * 3 + 2]) || 1;
+    N[k * 3] /= l; N[k * 3 + 1] /= l; N[k * 3 + 2] /= l;
+  }
+  return N;
+}
+
+/** Fill a shell's 2n positions from the surface's n, `t` along the normals. */
+function thicken(P, tris, n, t, out) {
+  const N = vertexNormals(P, tris, n);
+  for (let k = 0; k < n * 3; k++) { out[k] = P[k]; out[n * 3 + k] = P[k] + N[k] * t; }
+}
+
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const clamp01 = (t) => Math.max(0, Math.min(1, t));
 
@@ -156,13 +194,19 @@ export function createViewer(host, cb = {}) {
     }
 
     if (part.kind === 'panel') {
+      // A plank has a thickness: the developed face (the inside, on the
+      // moulds) and the outside, one plank thickness out, with the edges
+      // between. Vertices 0..n-1 are the inside, n..2n-1 the outside.
       const n = part.flat.length;
+      const loop = part.loop || [...Array(part.rungs).keys(),
+        ...Array.from({ length: part.rungs }, (_, i) => 2 * part.rungs - 1 - i)];
       const geo = new THREE.BufferGeometry();
-      const pos = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
+      const pos = new THREE.BufferAttribute(new Float32Array(2 * n * 3), 3);
       pos.setUsage(THREE.DynamicDrawUsage);
       geo.setAttribute('position', pos);
-      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
-      geo.setIndex(part.tris.flat());
+      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(2 * n * 3).fill(1), 3));
+      geo.setIndex(shellIndex(part.tris, loop, n));
+      entry.n = n;
       const color = strakeColor(part);
       // Translucent, so the moulds and the misfit underneath stay readable.
       const mat = material(color, { transparent: true, opacity: 0.55, depthWrite: false, roughness: 0.6 });
@@ -170,10 +214,11 @@ export function createViewer(host, cb = {}) {
       mesh.renderOrder = 2;
       group.add(mesh); entry.meshes.push(mesh);
 
-      // Its edges and the station lines across it, exactly as on the cut sheet.
+      // Its edges and the station lines across it, exactly as on the cut
+      // sheet - drawn on the outside face, the one you look at.
       const m = part.rungs, idx = [];
-      for (let i = 0; i + 1 < m; i++) idx.push(i, i + 1, m + i, m + i + 1);
-      for (let i = 0; i < m; i++) idx.push(i, m + i);
+      for (let i = 0; i < loop.length; i++) idx.push(n + loop[i], n + loop[(i + 1) % loop.length]);
+      for (let i = 0; i < m; i++) if (part.stations?.[i] != null) idx.push(n + i, n + m + i);
       const lg = new THREE.BufferGeometry();
       lg.setAttribute('position', pos);
       lg.setIndex(idx);
@@ -182,6 +227,17 @@ export function createViewer(host, cb = {}) {
       group.add(lines);
 
       entry.fold = prepareFold(part.flat, part.target, part.tris);
+      // Which way is outboard, settled once on the hull: the side of the
+      // developed face that looks away from the boat's middle. The fold keeps
+      // the panel's winding, so the same sign holds all the way from flat.
+      {
+        const P = new Float64Array(part.target.flatMap((q) => [q.x, q.y, q.z]));
+        const N = vertexNormals(P, part.tris, n);
+        const b = M.bounds, zc = (b.z0 + b.z1) / 2;
+        let s = 0;
+        part.target.forEach((q, k) => { s += N[k * 3 + 1] * q.y + N[k * 3 + 2] * (q.z - zc); });
+        entry.thick = (part.thickness || 0) * (s >= 0 ? 1 : -1);
+      }
       entry.color = new THREE.Color(color);
       const side = part.side === 'port' ? 1 : -1;
       entry.staging = stagingPose({
@@ -198,9 +254,17 @@ export function createViewer(host, cb = {}) {
     if (part.kind === 'transom') {
       const contour = part.flat.map((q) => new THREE.Vector2(q.u, q.v));
       const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+      // Thickened inboard - forward, +x - from the face the planks land on.
+      const n = part.target.length;
+      const P = new Float64Array(part.target.flatMap((q) => [q.x, q.y, q.z]));
+      const N = vertexNormals(P, tris, n);
+      let s = 0;
+      for (let k = 0; k < n; k++) s += N[k * 3];
+      const out = new Float32Array(2 * n * 3);
+      thicken(P, tris, n, (part.thickness || 0) * (s >= 0 ? 1 : -1), out);
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(part.target.flatMap((q) => [q.x, q.y, q.z]), 3));
-      geo.setIndex(tris.flat());
+      geo.setAttribute('position', new THREE.BufferAttribute(out, 3));
+      geo.setIndex(shellIndex(tris, [...Array(n).keys()], n));
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, material(COLORS.transom, { transparent: true, opacity: 0.85 }));
       group.add(mesh); entry.meshes.push(mesh);
@@ -313,7 +377,7 @@ export function createViewer(host, cb = {}) {
     entry.lastT = t;
     const P = foldPositions(entry.fold, t, entry.staging);
     const attr = entry.meshes[0].geometry.getAttribute('position');
-    attr.array.set(P);
+    thicken(P, entry.part.tris, entry.n, entry.thick || 0, attr.array);
     attr.needsUpdate = true;
     entry.meshes[0].geometry.computeVertexNormals();
     entry.meshes[0].geometry.computeBoundingSphere();
@@ -323,12 +387,14 @@ export function createViewer(host, cb = {}) {
     const part = entry.part;
     const geo = entry.meshes[0].geometry;
     const col = geo.getAttribute('color');
-    const m = part.rungs;
+    const m = part.rungs, n = entry.n;
     const vals = state.heat === 'twist' ? part.bayMisfit : state.heat === 'girth' ? part.girthShort : null;
-    for (let i = 0; i < 2 * m; i++) {
+    for (let i = 0; i < n; i++) {
       let c = entry.color;
-      if (vals) c = heatColor(vals[i % m]);
+      // Rungs first (edge A then B), then the tip, which takes the last rung's.
+      if (vals) c = heatColor(vals[i < 2 * m ? i % m : m - 1]);
       col.setXYZ(i, c.r, c.g, c.b);
+      col.setXYZ(n + i, c.r, c.g, c.b);
     }
     col.needsUpdate = true;
     entry.meshes[0].material.vertexColors = !!vals;

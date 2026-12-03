@@ -47,6 +47,116 @@ export function prepareSections(project, opts = {}) {
   return { sections: prepared, edges: scaledEdges, warnings };
 }
 
+/**
+ * The sections the PLANKING is developed over: the transom, every station,
+ * sections taken between the stations, and the stem.
+ *
+ * The hull runs past its last station at both ends, so the planking gets the
+ * transom and the stem as sections too. They are NOT stations and never become
+ * moulds - you do not cut a mould at the transom, you cut a transom.
+ *
+ * And between stations the planking used to have nothing at all: one rung per
+ * station, so a plank was flat from mould to mould and bent sharply at each -
+ * on a 13' boat with five moulds, three-foot flats with a corner between. The
+ * cut panel had the same fault: its edges were straight from one station mark
+ * to the next, a chord, shorter than the curve. A builder fairs that with a
+ * batten through the station marks; here the traced lines ARE the batten, so
+ * the hull is simply sampled between stations from them. These sections are
+ * marked `between`: they shape the planks and nothing else - no mould, no
+ * station mark, no butt joint lands on one.
+ */
+export function plankedSections(project, settings = {}, half = null) {
+  const scale = settings.scale || project.output.scale || 1;
+  const real = half || prepareSections(project, { ...settings, mirror: false }).sections;
+  const ends = endSections(project, { scale, plankThickness: settings.plankThickness });
+
+  const between = settings.fair === false ? [] : fairing(project, settings, real, ends, scale);
+  // Only sections wholly inside the ends. A raked transom's foot is feet
+  // forward of its head, and a station between the two is in the boat at the
+  // sheer and out past the transom at the keel: planked through, the bottom
+  // plank runs aft to it and folds back on itself to reach the transom, and
+  // the cut panel carries the fold as a reversed sliver. Left out, the planks
+  // run from the transom's own points to the next section. (The mould there
+  // is a separate question - fitcheck says it would stand proud.)
+  const inside = insideEnds(ends, 0.0625 * scale);
+  const stations = [...real, ...between].filter(inside).sort((a, b) => a.x - b.x);
+  return [
+    ...(ends.aft ? [ends.aft] : []),
+    ...stations,
+    ...(ends.forward ? [ends.forward] : []),
+  ];
+}
+
+/**
+ * A test for a section lying wholly inside the transom and the stem - every
+ * point checked against the end AT ITS OWN HEIGHT, because both ends rake: a
+ * section forward of the stem's foot can be well inside the boat at the sheer.
+ */
+export function insideEnds(ends, tol = 0) {
+  const along = (end) => {
+    if (!end) return () => null;
+    const P = end.points.slice().sort((a, b) => a.z - b.z);
+    return (z) => {
+      if (z < P[0].z - 1e-9 || z > P[P.length - 1].z + 1e-9) return null;
+      for (let i = 0; i + 1 < P.length; i++) {
+        const a = P[i], b = P[i + 1];
+        if (z >= a.z && z <= b.z) {
+          return b.z - a.z < 1e-9 ? null : a.x + ((z - a.z) / (b.z - a.z)) * (b.x - a.x);
+        }
+      }
+      return null;
+    };
+  };
+  const aft = along(ends.aft), fore = along(ends.forward);
+  return (s) => s.points.every((p) => {
+    const a = aft(p.z), f = fore(p.z);
+    return (a == null || s.x >= a - tol) && (f == null || s.x <= f + tol);
+  });
+}
+
+/** Sections sampled between the stations - see plankedSections. */
+function fairing(project, settings, real, ends, scale) {
+  if (real.length < 2) return [];
+  // Where the bays are, in scaled inches: between the ends and the stations.
+  // Out to the ends' furthest points: a raked stem's head is well forward of
+  // its foot, and the hull there still wants fairing. Sections that turn out
+  // to be past an end at some height are dropped by plankedSections.
+  const lo = ends.aft ? Math.min(...ends.aft.points.map((p) => p.x)) : -Infinity;
+  const hi = ends.forward ? Math.max(...ends.forward.points.map((p) => p.x)) : Infinity;
+  const bounds = real.map((s) => s.x).filter((x) => x > lo && x < hi);
+  if (ends.aft) bounds.unshift(lo);
+  if (ends.forward) bounds.push(hi);
+  if (bounds.length < 2) return [];
+  const span = bounds[bounds.length - 1] - bounds[0];
+  // About every 2% of the hull: fine enough that the bend at each rung is a
+  // degree or two, coarse enough to stay quick on every keystroke.
+  const step = Math.max(span / 50, 1e-6);
+  const xs = [];
+  for (let i = 0; i + 1 < bounds.length; i++) {
+    const a = bounds[i], b = bounds[i + 1];
+    const n = Math.floor((b - a) / step);
+    // Not right up against a station or an end: a sliver of a bay adds a rung
+    // and nothing else.
+    for (let k = 1; k <= n; k++) {
+      const x = a + ((b - a) * k) / (n + 1);
+      if (x - a > step * 0.3 && b - x > step * 0.3) xs.push(x);
+    }
+  }
+  if (!xs.length) return [];
+  // The project with these as its stations, everything else as it is.
+  const view = Object.create(project);
+  view.stations = xs.map((x, i) => ({ name: `~${i}`, x: x / scale }));
+  const got = prepareSections(view, { ...settings, mirror: false }).sections;
+
+  // Only sections that divide the same way as the real ones: a between-section
+  // that loses a landing (where two lines meet near an end) would pair up the
+  // wrong lines, and it is not needed - it is only there to fair.
+  const knuckles = (s) => s.points.filter((p, i) => p.knuckle && i > 0 && i < s.points.length - 1).length;
+  const want = knuckles(real[Math.floor(real.length / 2)]);
+  return got.filter((s) => knuckles(s) === want && s.points.length >= 2)
+    .map((s) => ({ ...s, station: s.station, between: true, warnings: [] }));
+}
+
 /** All sections as 3D polylines at their true station positions, one layer each. */
 export function sections3dDxf(prepared, units) {
   const ents = [];
@@ -244,16 +354,7 @@ export function collectParts(project, opts = {}) {
     ? prepareSections(project, { ...settings, mirror: false }).sections
     : sections;
 
-  // The hull runs past its last station at both ends, so the planking gets the
-  // transom and the stem as sections too. They are NOT stations and never
-  // become moulds - you do not cut a mould at the transom, you cut a transom -
-  // so they are added here rather than in prepareSections.
-  const ends = endSections(project, { scale: settings.scale, plankThickness: settings.plankThickness });
-  const planked = [
-    ...(ends.aft ? [ends.aft] : []),
-    ...half,
-    ...(ends.forward ? [ends.forward] : []),
-  ];
+  const planked = plankedSections(project, settings, half);
   const planking = settings.planking === false ? null : buildPlanking(planked, settings);
   for (const panel of (planking?.panels || [])) {
     parts.push({
@@ -285,7 +386,7 @@ export function collectParts(project, opts = {}) {
     if (!seen.has(q.strake)) seen.set(q.strake, rank++);
     q.order = seen.get(q.strake);
   }
-  return { parts, planking, sections, transom, setup };
+  return { parts, planking, sections, transom, setup, planked };
 }
 
 const partLayer = (part) => (part.kind === 'mold' ? 'MOLD'

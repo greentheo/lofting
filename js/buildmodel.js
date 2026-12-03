@@ -27,6 +27,22 @@ const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 const SIDES = [{ side: 'port', sign: 1 }, { side: 'stbd', sign: -1 }];
 
 /**
+ * The strip's triangles, with its last one swapped for a fan round the tip:
+ * (A[m-1], B[m-2], P1), (P1, B[m-2], P2) ... (Pk, B[m-2], B[m-1]). Each
+ * shares an edge with the one before, so the panel still folds as one chain.
+ */
+export function tipTriangles(m, k) {
+  const tris = stripTriangles(m);
+  if (!k || m < 2) return tris;
+  tris.pop();
+  const hub = m + m - 2;
+  let prev = m - 1;
+  for (let j = 0; j < k; j++) { tris.push([prev, hub, 2 * m + j]); prev = 2 * m + j; }
+  tris.push([prev, hub, 2 * m - 1]);
+  return tris;
+}
+
+/**
  * The build settings a project is saved with - the same ones the CAD tab
  * exports with, so the Guide, the package and the Build tab all check the boat
  * that will actually be cut.
@@ -65,7 +81,7 @@ export function buildModel(project, opts = {}) {
   // Exactly what the package cuts. The model is not allowed its own idea of
   // the boat: if the 3D view and the cut sheets were built by different code,
   // a fit in 3D would prove nothing about the plywood.
-  const { planking, transom, setup } = collectParts(project, settings);
+  const { planking, transom, setup, planked } = collectParts(project, settings);
   const half = prepareSections(project, { ...settings, mirror: false });
   const ends = endSections(project, { scale, plankThickness: settings.plankThickness });
 
@@ -162,12 +178,19 @@ export function buildModel(project, opts = {}) {
       id: 'transom', kind: 'transom', name: 'Transom (expanded)',
       notes: [`raked ${transom.rakeDeg.toFixed(1)} deg`, transom.how || ''].filter(Boolean),
       flat: transom.outline, target,
-      thickness: Math.max(0.1, 0.5 * scale),
+      // No transom stock is asked for, so it is drawn the backbone's
+      // thickness, inboard of the expanded face - the face the planks land on.
+      thickness: settings.backboneThickness > 0 ? settings.backboneThickness : 0.75 * scale,
       side: null,
     });
   }
 
   // ── the planks ───────────────────────────────────────────────────────
+  // The panels are developed on the INSIDE of the planking - the mould line -
+  // so the plank's thickness lies outboard of them, out to the hull's lines.
+  // With no thickness set the lines are taken as the mould line too, and a
+  // nominal quarter inch is drawn so there is something to see.
+  const plankShown = settings.plankThickness > 0 ? settings.plankThickness : 0.25 * scale;
   const strakes = planking ? planking.strakes : [];
   const stationNames = planking ? planking.stations : [];
   const panels = planking ? planking.panels : [];
@@ -178,9 +201,19 @@ export function buildModel(project, opts = {}) {
       const [r0, r1] = p.range;
       const m = r1 - r0 + 1;
       if (m < 2) continue;
-      const flat = [...p.edgeA, ...p.edgeB].map((q) => ({ u: q.u, v: q.v }));
-      const tris = stripTriangles(m);
-      const rungStations = stationNames.slice(r0, r1 + 1);
+      // The piece that reaches the stem ends in a curve, not a rung: its
+      // tip points follow the two edges, and the last triangle of the strip
+      // becomes a fan round them (see developStrip).
+      const tip = r1 === s.edges[0].length - 1 && p.tip?.length && s.tip?.length === p.tip.length ? p.tip : [];
+      const flat = [...p.edgeA, ...p.edgeB, ...tip].map((q) => ({ u: q.u, v: q.v }));
+      const tris = tipTriangles(m, tip.length);
+      // The panel's boundary, once round: lower edge, the tip, upper edge back.
+      const loop = [...Array(m).keys(), ...tip.map((_, j) => 2 * m + j),
+                    ...Array.from({ length: m }, (_, i) => 2 * m - 1 - i)];
+      // Only the real stations get a line across the panel; the rungs between
+      // them are there to fair it.
+      const rungStations = stationNames.slice(r0, r1 + 1)
+        .map((n, i) => (planking.real?.[r0 + i] === false ? null : n));
       const perBay = s.perBay || [];
       for (const { side, sign } of SIDES) {
         const edge = (e) => s.edges[e].slice(r0, r1 + 1).map((q) => ({ x: q.x, y: sign * q.y, z: q.z }));
@@ -192,7 +225,9 @@ export function buildModel(project, opts = {}) {
           notes: [(p.from && p.to ? `${p.from} to ${p.to}` : ''),
                   `stations ${p.fromStation}–${p.toStation}`, side === 'port' ? 'port' : 'starboard']
             .filter(Boolean),
-          flat, target: [...edge(0), ...edge(1)], tris,
+          flat, target: [...edge(0), ...edge(1), ...(tip.length ? s.tip : []).map((q) => ({ x: q.x, y: sign * q.y, z: q.z }))],
+          tris, loop, tip: tip.length,
+          thickness: plankShown, nominal: !(settings.plankThickness > 0),
           // Per rung, so the misfit can be painted where it is.
           bayMisfit: Array.from({ length: m }, (_, i) => {
             const g = r0 + i;
@@ -246,9 +281,10 @@ export function buildModel(project, opts = {}) {
 
   return {
     parts, steps, curves, joins, bounds, beam, setupHeight: H, settings,
+    plankShown, plankNominal: !(settings.plankThickness > 0),
     // What the checks need, straight from the code paths that made the parts.
     sources: { planking, transom, setup, ends, timbers, half: stations,
-               planked: [...(ends.aft ? [ends.aft] : []), ...stations, ...(ends.forward ? [ends.forward] : [])] },
+               planked },
   };
 }
 

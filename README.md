@@ -307,6 +307,36 @@ moulds and turned over. Scrub the timeline or press **Build it**; drag to turn,
 scroll to zoom, click any part to see it flat with its station lines, as it comes
 off the sheet. The planks are translucent so the moulds stay visible through them.
 
+Planks are drawn with their **thickness**. The developed panel is the inside face,
+on the moulds, and the plank thickness lies outboard of it. With the thickness
+set to 0, the lines are taken as the mould line and a nominal ¼″ is drawn, with a
+note saying so. That is right for a plan drawn to the inside of the planking. The
+transom is drawn the backbone thickness, inboard of its face.
+
+**Planks bend fairly between stations.** Developed station to station, a plank is
+flat panels with a corner at each mould: 11–14° per station on a 13′ lapstrake
+boat. A builder fairs that with a batten through the station marks. Here the
+traced lines are the batten: the hull is sampled about every 2% of its length,
+straight from the traced lines, and the planks are developed through those
+sections too. They shape the planks and nothing else. Moulds, station marks and
+butt joins stay on the real stations, and twist is still measured station to
+station, since a finer bay would hide it. The worst bend on that boat went from
+14° at a station to about 3°.
+
+**Plank ends follow the stem.** The stem section used to be just the points
+where each traced line meets the stem. Between two landings the plank end ran
+straight across a stem that curves round the forefoot, stopping 1½″ short of the
+rabbet. The section now follows the traced stem line between those points, and
+the panel is developed out round it, so the cut plank has a curved end. With a
+plank thickness set, the stem section is offset in the profile to the bearding
+line, not across the boat the way a station is (which pushed it over the
+centreline).
+
+Only sections wholly inside the transom and stem are planked through. A station
+between a raked transom's foot and head is in the boat at the sheer but past the
+transom at the keel. Planked through it, the bottom plank folded back on itself,
+and the cut panel carried a reversed sliver.
+
 The planks fold **hinge by hinge**, the way paper and plywood actually bend. A
 straight-line blend from flat to curved would shrink the panel halfway through —
 it would look like the plywood stretching, which is exactly what a developed
@@ -322,7 +352,10 @@ made by **different parts of the program** where they have to meet:
 | transom | the expanded transom against the plank ends | a transom traced too narrow or too wide; one standing proud of planks developed inside it |
 | ends | where the planks stop against the centreline | a bow that does not close (centreline set to one side), or a hull open fore or aft |
 | moulds | the setup table against the moulds | moulds stood on the wrong legs |
+| moulds vs ends | each mould against the transom and stem at its own heights | a mould standing past a raked transom or stem |
 | backbone | the keel timber against the bottom planking | the two occupying the same space |
+| timber | the butt faces of keel or stem pieces split at a station | a gap or an overlap where they should butt (measured along the timber, so a face square to a rising keel is not an overlap) |
+| stem | the plank ends against the stem timber, less the plank thickness | planks stopping short of the rabbet round the forefoot |
 | laps | the lap against the plank it lies on | a lap wider than the next plank; where laps must be gained |
 | girth, twist | the section against the flat plank, bay by bay | where flat ply will not lie, painted on the plank |
 | butts | joins in neighbouring planks | lined-up seams, drawn in red |
@@ -927,6 +960,12 @@ npm run serve
 
 - **The rest of the boat in the virtual build.** Thwarts, inwales, breasthook and
   knees are not modelled, so the build stops at the shell, backbone and transom.
+- **Laps in 3D.** Every lapstrake plank is developed on the mould line, so in
+  the Build view the thick planks pass through each other at a lap rather than
+  the upper one riding outside the lower. The cut shapes are right; the picture
+  at the lap is not yet.
+- **The transom end of a plank** is still straight from landing to landing. The
+  stem end follows its curve; a curved transom edge would want the same.
 - **Plywood stiffness.** The virtual build shows where flat ply will not lie, but
   not where it will not BEND — paper takes any curve and 6 mm ply does not. A
   minimum bend radius per material is the next check worth adding.

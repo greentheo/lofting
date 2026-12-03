@@ -350,7 +350,56 @@ export function deriveTransomEdge(project, opts = {}) {
 
   pts.sort((a, b) => a.z - b.z);
   orderLevelRuns(pts);
-  return { points: pts, warnings };
+  return { points: pts, warnings, face };
+}
+
+/**
+ * A stem section moved in from the stem line by `t`, square to the line in the
+ * profile - aft and up, into the boat. Approximates the bearding line, where
+ * the inside of the planking meets the stem; exact where the planks meet the
+ * stem square, a little short of it at a fine entry.
+ */
+function bearding(pts, face, t) {
+  if (!face?.length || face.length < 2) return pts;
+  const F = face.slice().sort((a, b) => a.z - b.z);
+  return pts.map((p) => {
+    let i = F.findIndex((q) => q.z >= p.z);
+    if (i <= 0) i = 1;
+    if (i < 0) i = F.length - 1;
+    const a = F[i - 1], b = F[i];
+    const dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz) || 1;
+    // Tangent taken upward; (-dz, dx) is then the side aft of the line.
+    return { ...p, x: p.x - (dz / L) * t, z: p.z + (dx / L) * t, y: Math.max(0, p.y) };
+  });
+}
+
+/**
+ * Fill a stem section in from the stem line itself.
+ *
+ * The section's points are where each traced line meets the stem - five on a
+ * typical lapstrake hull - and between them it ran straight, a chord across a
+ * stem that round the forefoot is nearly a quarter circle. The plank ends were
+ * cut to that chord and stopped an inch and a half short of the rabbet. The
+ * stem line is traced; between two crossings the section follows it.
+ */
+function followFace(pts, face) {
+  if (!face?.length || pts.length < 2) return pts;
+  const height = pts[pts.length - 1].z - pts[0].z;
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1];
+    out.push(a);
+    // Only upward runs of any size: two lines meeting the stem at one height
+    // (the keel and the bottom, at the forefoot) have nothing between them.
+    if (!b || b.z - a.z < Math.max(height * 0.01, 1e-6)) continue;
+    const pad = (b.z - a.z) * 0.002;
+    for (const q of face) {
+      if (q.z <= a.z + pad || q.z >= b.z - pad) continue;
+      const t = (q.z - a.z) / (b.z - a.z);
+      out.push({ x: q.x, y: a.y + t * (b.y - a.y), z: q.z, label: 'stem', knuckle: false, source: 'stem' });
+    }
+  }
+  return out;
 }
 
 /**
@@ -377,7 +426,7 @@ export function endSections(project, opts = {}) {
 
   for (const [end, name, station] of [['aft', /transom/i, 'TRANSOM'],
                                       ['forward', /^stem|stempost/i, 'STEM']]) {
-    const { points, warnings: w } = deriveTransomEdge(project, { scale, name });
+    const { points, warnings: w, face } = deriveTransomEdge(project, { scale, name });
     if (points.length < 2) continue;
     for (const t of w) warnings.push(t);
 
@@ -386,14 +435,25 @@ export function endSections(project, opts = {}) {
     // hundredth of an inch off it - but a section whose first point is the
     // chine has no bottom region at all, and the whole hull then fails to
     // divide consistently.
-    const pts = points.map((p) => ({ ...p }));
+    let pts = points.map((p) => ({ ...p }));
     if (Math.abs(pts[0].y) > 1e-6) {
       pts.unshift({ ...pts[0], y: 0, label: `${station} foot`, knuckle: false, source: 'centreline' });
     }
+    if (end === 'forward') pts = followFace(pts, face);
 
-    // The plank offset applies here exactly as it does at a station: these are
+    // The plank offset applies here as it does at a station: these are
     // mould-side lines, and offsetSection carries each point's x through.
-    const offset = plankThickness ? offsetSection(pts, plankThickness / scale) : pts;
+    // These points are already at the building scale, so the thickness is
+    // too - a station divides by the scale because it offsets BEFORE scaling.
+    //
+    // Not at the stem. Its section is all but on the centreline, and offset
+    // across the boat the way a station is it crosses to the other side and
+    // lifts the forefoot - a third of an inch on a skiff with 3/8 ply. The
+    // inside of the planking meets the stem one plank thickness in from the
+    // stem line, in the profile: that is the bearding line.
+    const offset = !plankThickness ? pts
+      : end === 'forward' ? bearding(pts, face, plankThickness)
+        : offsetSection(pts, plankThickness);
     const xs = offset.map((p) => p.x);
     out[end] = {
       station,

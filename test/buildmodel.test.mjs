@@ -165,7 +165,7 @@ const LINES = {
 const px = (X, H) => [X, 1000 - H];
 const pxPlan = (X, B) => [X, 2000 - B];
 
-function skiff({ planOffset = 0, transomPlan = null, stem = true } = {}) {
+function skiff({ planOffset = 0, transomPlan = null, stem = true, bowed = 0 } = {}) {
   const p = new Project();
   const prof = p.views.find((v) => v.type === 'profile');
   const plan = p.views.find((v) => v.type === 'halfbreadth');
@@ -188,7 +188,13 @@ function skiff({ planOffset = 0, transomPlan = null, stem = true } = {}) {
     Object.assign(p.addCurve(plan.id, 'Transom'),
       { points: Array.from({ length: 9 }, (_, i) => { const x = 6 - i; return pxPlan(x, transomPlan(x)); }) });
   }
-  if (stem) Object.assign(p.addCurve(prof.id, 'Stem'), { points: [px(STEM_X, 0), px(STEM_X, 20), px(STEM_X, 40)] });
+  // A bowed stem bellies forward between its ends, the way a real one rounds
+  // into the forefoot: x = 170 + bowed * sin(pi z / 40).
+  if (stem) {
+    Object.assign(p.addCurve(prof.id, 'Stem'), {
+      points: Array.from({ length: 9 }, (_, i) => px(STEM_X + bowed * Math.sin((Math.PI * i) / 8), i * 5)),
+    });
+  }
   return p;
 }
 
@@ -392,3 +398,101 @@ test('every warning reaches the PDF, not just the first few, misfits first', asy
   }
   assert.ok(text.includes('BUILD NOTE'), 'the last of the list made it onto the page');
 });
+
+// ─── fairing, the stem, the timbers ───────────────────────────────────────
+
+// The worst bend from one bay of a plank to the next, along the run of the
+// hull - short of the bow, where this fixture closes like a square root and
+// bends hard however finely it is sampled.
+const creases = (m, xMax = STATIONS[7]) => {
+  const sub = (a, b) => [a.x - b.x, a.y - b.y, a.z - b.z];
+  const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const un = (v) => { const l = Math.hypot(...v); return v.map((c) => c / l); };
+  let worst = 0;
+  for (const s of m.sources.planking.strakes) {
+    const [A, B] = s.edges;
+    const n = [];
+    for (let i = 1; i < A.length; i++) n.push(un(cr(sub(A[i], A[i - 1]), sub(B[i - 1], A[i - 1]))));
+    for (let i = 1; i < n.length; i++) {
+      if (A[i].x > xMax) break;
+      const d = n[i][0] * n[i - 1][0] + n[i][1] * n[i - 1][1] + n[i][2] * n[i - 1][2];
+      worst = Math.max(worst, Math.acos(Math.min(1, d)) * 180 / Math.PI);
+    }
+  }
+  return worst;
+};
+
+test('planks bend fairly between stations, and joins and marks stay on the stations', () => {
+  const real = new Set(STATIONS.map((_, i) => String(i)));
+  const fair = buildModel(skiff(), { ...OPTS, sheetLength: 96 });
+  const flat = buildModel(skiff(), { ...OPTS, sheetLength: 96, fair: false });
+  const pk = fair.sources.planking;
+  assert.ok(pk.stations.length > 3 * flat.sources.planking.stations.length, 'sections taken between the stations');
+  assert.ok(creases(fair) < creases(flat) / 3,
+    `fair ${creases(fair).toFixed(1)} deg against ${creases(flat).toFixed(1)} deg station to station`);
+  // The rungs between stations shape the planks and nothing else.
+  for (const p of pk.panels) {
+    for (const mk of p.stationMarks) assert.ok(real.has(String(mk.station)) || /TRANSOM|STEM/.test(mk.station), `mark at ${mk.station}`);
+    if (p.joinAt != null) assert.ok(pk.real[p.joinAt], `${p.name} joins between stations`);
+  }
+  assert.ok(pk.panels.some((p) => p.joinAt != null), 'the 96" stock should force some joins');
+  for (const j of fair.joins) assert.ok(real.has(String(j.station)), `join at ${j.station}`);
+  assert.equal(fair.parts.filter((q) => q.kind === 'mold').length, STATIONS.length, 'no extra moulds');
+});
+
+test('plank ends follow a curved stem, and the check sees it when they do not', () => {
+  const m = buildModel(skiff({ bowed: 3 }), OPTS);
+  const stemX = (z) => STEM_X + 3 * Math.sin((Math.PI * z) / 40);
+  for (const s of m.sources.planking.strakes) {
+    assert.ok(s.tip.length > (s.name === 'side' ? 3 : 0), `${s.name} end is still a chord`);
+    // On the stem line, not across it (within the spline's own error).
+    for (const q of s.tip) assert.ok(Math.abs(q.x - stemX(q.z)) < 0.1, `${s.name} tip at ${q.x}, stem at ${stemX(q.z)}`);
+  }
+  // The cut panel carries the curve: still the same shape cut as on the boat.
+  for (const p of m.parts.filter((q) => q.kind === 'panel' && q.tip)) {
+    for (const [a, b] of edgesOf(p.tris)) {
+      const flat = Math.hypot(p.flat[a].u - p.flat[b].u, p.flat[a].v - p.flat[b].v);
+      const hull = Math.hypot(p.target[a].x - p.target[b].x, p.target[a].y - p.target[b].y, p.target[a].z - p.target[b].z);
+      assert.ok(Math.abs(flat - hull) < 1e-9, `${p.id}: tip edge ${a}-${b}`);
+    }
+    const P = foldPositions(prepareFold(p.flat, p.target, p.tris), 1);
+    p.target.forEach((q, i) => assert.ok(Math.hypot(P[i * 3] - q.x, P[i * 3 + 1] - q.y, P[i * 3 + 2] - q.z) < 1e-8,
+      `${p.id}: vertex ${i} folds off the hull`));
+  }
+  assert.ok(!fitCheck(m).some((f) => f.check === 'stem'), fitCheck(m).filter((f) => f.check === 'stem').map((f) => f.title).join(' | '));
+
+  // Cut the ends straight again and the gap is back, about the stem's belly.
+  for (const s of m.sources.planking.strakes) s.tip = [];
+  const f = fitCheck(m).filter((x) => x.check === 'stem');
+  assert.ok(f.length, 'straight plank ends across a curved stem went unreported');
+  const worst = Math.max(...f.map((x) => x.size));
+  assert.ok(worst > 0.3 && worst < 3, `gap ${worst}`);
+});
+
+test('timbers butt at a station: a real gap is caught, a leaning butt face is not', () => {
+  const m = buildModel(skiff({ bowed: 3 }), { ...OPTS, sheetLength: 72 });
+  const keel = m.parts.filter((q) => q.kind === 'backbone' && q.key === 'keel');
+  assert.ok(keel.length >= 2, `keel should be split on 72" stock: ${keel.length}`);
+  assert.ok(!fitCheck(m).some((f) => f.check === 'timber'),
+    fitCheck(m).filter((f) => f.check === 'timber').map((f) => f.title).join(' | '));
+  // Move one piece half an inch forward.
+  const last = keel[keel.length - 1];
+  last.target = last.target.map((q) => ({ ...q, x: q.x + 0.5 }));
+  const f = fitCheck(m).find((x) => x.check === 'timber');
+  assert.ok(f && Math.abs(f.size - 0.5) < 0.1, `gap ${f && f.size}`);
+});
+
+test('the transom and stem are offset by the plank thickness at any scale', () => {
+  // End sections are already at the building scale. Dividing the thickness by
+  // the scale - the station rule, which offsets before scaling - halved it on
+  // a double-size build, and the transom read half as proud.
+  const t = 0.25;
+  for (const scale of [1, 2]) {
+    const fs = fitCheck(buildModel(skiff(), { ...OPTS, scale, sheetLength: 192 * scale, sheetWidth: 48 * scale, plankThickness: t }));
+    const proud = fs.filter((f) => f.check === 'transom' && /proud/.test(f.title));
+    assert.ok(proud.length, `scale ${scale}: ${fs.map((f) => f.title).join(' | ')}`);
+    const worst = Math.max(...proud.map((f) => f.size));
+    assert.ok(worst > t * 0.7 && worst < t * 1.6, `scale ${scale}: transom proud by ${worst}, plank ${t}`);
+  }
+});
+

@@ -111,7 +111,26 @@ export function timberBetween(outer, inner) {
  */
 export function splitTimber(curve, thickness, up, stations, maxLength) {
   const pieces = [];
-  const within = (a, b) => curve.filter((p) => p.x >= a - 1e-6 && p.x <= b + 1e-6);
+  // The curve between two stations, cut EXACTLY at them. Keeping only the
+  // samples that happen to fall inside left each piece stopping at the last
+  // sample before the station - two pieces meant to butt at a station came out
+  // an inch apart, and the cut sheet showed nothing wrong.
+  const within = (a, b) => {
+    const at = (x) => {
+      for (let i = 0; i + 1 < curve.length; i++) {
+        const p = curve[i], q = curve[i + 1];
+        if ((x >= p.x && x <= q.x) || (x >= q.x && x <= p.x)) {
+          const t = Math.abs(q.x - p.x) < 1e-12 ? 0 : (x - p.x) / (q.x - p.x);
+          return { x, y: p.y + t * (q.y - p.y) };
+        }
+      }
+      return null;
+    };
+    const inside = curve.filter((p) => p.x > a + 1e-6 && p.x < b - 1e-6);
+    const lo = at(a), hi = at(b);
+    const pts = [...(lo ? [lo] : []), ...inside, ...(hi ? [hi] : [])];
+    return pts.sort((p, q) => p.x - q.x);
+  };
 
   const emit = (seg, fromName, toName) => {
     const timber = seg.length >= 2 ? timberFromCurve(seg, thickness, up) : null;
@@ -237,7 +256,8 @@ function splitOutline(t, stations, maxLength) {
   const pieces = [];
   for (let i = 0; i + 1 < cuts.length; i++) {
     const a = cuts[i], b = cuts[i + 1];
-    const within = t.outline.filter((p) => p.x >= a - 1e-6 && p.x <= b + 1e-6);
+    // Clipped at the stations, not sampled up to them - see splitTimber.
+    const within = clipSlab(t.outline, a, b);
     if (within.length < 3) continue;
     const ys = within.map((p) => p.y);
     const inside = stations.filter((st) => st.x >= a - 1e-6 && st.x <= b + 1e-6);
@@ -260,4 +280,23 @@ function splitOutline(t, stations, maxLength) {
     });
   }
   return pieces;
+}
+
+/** A closed polygon clipped to the slab a <= x <= b (Sutherland-Hodgman, twice). */
+export function clipSlab(poly, a, b) {
+  const clip = (pts, keep, cross) => {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q = pts[(i + 1) % pts.length];
+      const pin = keep(p), qin = keep(q);
+      if (pin) out.push(p);
+      if (pin !== qin) out.push(cross(p, q));
+    }
+    return out;
+  };
+  const at = (x) => (p, q) => {
+    const t = (x - p.x) / (q.x - p.x);
+    return { x, y: p.y + t * (q.y - p.y) };
+  };
+  return clip(clip(poly, (p) => p.x >= a - 1e-9, at(a)), (p) => p.x <= b + 1e-9, at(b));
 }

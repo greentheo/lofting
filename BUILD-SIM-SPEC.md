@@ -294,5 +294,23 @@ the bulk and the point; 5 is small; 6 is open.
 - **The transom is compared in its own expanded plane**, not width at a height:
   at the foot of a flat-bottomed transom one height has every width from the
   centreline to the chine.
-- **Findings stay in the Build tab for now** (open question 3). They are not yet
-  in the package warnings or the Guide.
+- **Findings reach the Guide and the package** (open question 3, settled): a
+  Guide step, `WILL NOT FIT` / `FIT CHECK` warnings, and a "Before you cut" PDF
+  page.
+- **Second round, from looking at the Pooduck in 3D** (the user's reports, each
+  turned into a check first and then fixed):
+  - *Keel doesn't join at station 2* — timbers were cut at the last sample
+    before a station, 1.1″ apart. Now clipped exactly at the station; a timber
+    butt check measures the faces along the timber.
+  - *Planks several inches off the rabbet at station 4* — plank ends ran
+    straight across a curved stem (2nd lap 1.47″ short). The stem section now
+    follows the traced stem and panels are developed round it; a stem-fit
+    check compares plank ends with the stem timber.
+  - *Angular bends at the stations* — planks are developed through sections
+    sampled between stations from the traced lines (fairing only; moulds,
+    marks and joins stay on stations).
+  - *No thickness* — planks and transom are drawn thick.
+  - Found on the way: end sections were offset by thickness ÷ scale (wrong at
+    any scale but 1); the stem section was offset across the centreline; a
+    station between a raked transom's foot and head folded the bottom plank
+    back on itself (now left out of the planking, and the mould is flagged).

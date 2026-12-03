@@ -8,7 +8,7 @@ import { buildTable, cellText, drawingSpan, toCSV, toJSONExport, download } from
 import { buildGuide } from './guide.js';
 import { waterlineHeight, looksLikeWrongView, findCoincident, curvePlane, isLanding,
          centrelineDrift } from './sections.js';
-import { prepareSections, collectParts, partInstances } from './cadexport.js';
+import { prepareSections, collectParts, partInstances, plankedSections } from './cadexport.js';
 import { buildFullBundle, buildBookPdf, buildPackage, packageManifest, PAPER } from './packages.js';
 import { buildPlanking } from './planking.js';
 import { nestPartsShape } from './nesting.js';
@@ -1167,7 +1167,7 @@ function refreshSections() {
   renderPartsPreview();
 
   // Worked out once, up front: every readout below reports some aspect of it.
-  const planking = sections.length ? buildPlanking(sections, opts) : null;
+  const planking = sections.length ? buildPlanking(plankedSections(S.project, opts), opts) : null;
 
   // What the nest actually costs, since that is the number that buys plywood.
   if (planking && planking.sheets.length) {
@@ -1651,7 +1651,7 @@ $('#btn-pdf').addEventListener('click', () => {
 $('#btn-cad').addEventListener('click', () => {
   const opts = packageOptions();
   const { sections } = prepareSections(S.project, opts);
-  const planking = sections.length ? buildPlanking(sections, opts) : null;
+  const planking = sections.length ? buildPlanking(plankedSections(S.project, opts), opts) : null;
   const bundle = buildFullBundle(S.project, { ...opts, planOverlay: planOverlayBytes(planking) });
   if (!bundle.blob) {
     flashHint(bundle.warnings?.[0] || 'Nothing to export yet — trace curves in both views first.');
@@ -2375,6 +2375,16 @@ const LEVEL = { error: 'will not fit', warn: 'worth changing', note: 'good to kn
 function renderBuildFindings() {
   const host = $('#build-findings');
   host.textContent = '';
+  // Not a finding - it is right for a plan drawn to the inside of the
+  // planking - but the picture depends on it, so say what is drawn.
+  if (B.model?.plankNominal) {
+    host.append(el('div', { class: 'finding note' },
+      el('div', {}, el('span', { class: 'lv', text: 'Note' }), el('b', { text: 'Plank thickness is 0' })),
+      el('div', { class: 'd', text: `So the moulds are cut to the lines and the planks are drawn a nominal `
+        + `${formatLength(B.model.plankShown, S.project.output.unitMode)} thick outside them. Right if the plan's `
+        + `lines are to the inside of the planking; if they are to the outside, set the plank thickness in `
+        + `Output and the moulds will be cut that much smaller.` })));
+  }
   if (!B.findings.length) {
     host.append(el('div', { class: 'finding ok' },
       el('b', { text: 'Everything meets.' }),
@@ -2427,7 +2437,9 @@ function showBuildPart(part) {
   if (part.kind === 'panel') {
     const m = part.rungs;
     outline = [...part.flat.slice(0, m), ...part.flat.slice(m).reverse()];
-    for (let i = 0; i < m; i++) lines.push({ a: part.flat[i], b: part.flat[m + i], label: stationLabel(part.stations[i]) });
+    for (let i = 0; i < m; i++) {
+      if (part.stations[i] != null) lines.push({ a: part.flat[i], b: part.flat[m + i], label: stationLabel(part.stations[i]) });
+    }
   }
   const us = outline.map((q) => q.u), vs = outline.map((q) => q.v);
   const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);

@@ -14,6 +14,7 @@
 
 import { buildModel } from './buildmodel.js';
 import { centrelineDrift } from './sections.js';
+import { realAround } from './planking.js';
 
 const fmtIn = (v) => `${v.toFixed(3)}"`;
 
@@ -63,7 +64,10 @@ export function fitCheck(model, opts = {}) {
   checkTransom(model, say, fmt, tol);
   checkEnds(model, say, fmt);
   checkMouldSetup(model, say, fmt, tol);
+  checkMouldsInside(model, say, fmt, tol);
   checkBackbone(model, say, fmt, tol);
+  checkTimberJoins(model, say, fmt, tol);
+  checkStemFit(model, say, fmt, tol);
   checkLaps(model, say, fmt, tol);
   checkGirth(model, say, fmt);
   checkDistortion(model, say, fmt);
@@ -252,6 +256,13 @@ function checkEnds(model, say, fmt) {
 }
 const label = (s) => (/^\d+$/.test(String(s.station)) ? `station ${s.station}` : String(s.station).toLowerCase());
 
+/** Where rung i is, for a builder: a station, or between two of them. */
+function rungWhere(planking, i) {
+  const [a, b] = realAround(planking.real, i);
+  const n = planking.stations;
+  return a === b ? label({ station: n[i] }) : `between ${label({ station: n[a] })} and ${label({ station: n[b] })}`;
+}
+
 // ─── 3. the moulds against the setup table ───────────────────────────────
 //
 // Two calculations of one height: the leg length comes from the setup table,
@@ -270,6 +281,53 @@ function checkMouldSetup(model, say, fmt, tol) {
       + `the legs as listed, each mould is out by the difference. Legs should be: `
       + `${list.join('; ')}.`,
     at: { x: worst.x, y: worst.sheer.y, z: worst.sheer.z }, parts: moulds.map((m) => m.id) });
+}
+
+// ─── 3b. a mould standing outside the boat ────────────────────────────────
+//
+// A raked transom's foot is well forward of its head, and the stem's foot
+// well aft of its head. A station between the two is inside the boat at one
+// height and outside it at another: the mould cut there sticks out past the
+// transom (or the stem), and the planks would have to bend round it. The
+// moulds come from the stations, the ends from the transom and stem lines.
+function checkMouldsInside(model, say, fmt, tol) {
+  const { ends } = model.sources;
+  const along = (pts) => {
+    const P = pts.slice().sort((a, b) => a.z - b.z);
+    return (z) => {
+      if (z < P[0].z - 1e-9 || z > P[P.length - 1].z + 1e-9) return null;
+      for (let i = 0; i + 1 < P.length; i++) {
+        const a = P[i], b = P[i + 1];
+        if (z >= a.z && z <= b.z) return b.z - a.z < 1e-9 ? Math.max(a.x, b.x) : a.x + ((z - a.z) / (b.z - a.z)) * (b.x - a.x);
+      }
+      return P[P.length - 1].x;
+    };
+  };
+  for (const [end, sign, word] of [[ends.aft, -1, 'transom'], [ends.forward, 1, 'stem']]) {
+    if (!end) continue;
+    const xAt = along(end.points);
+    const out = [];
+    for (const m of model.parts.filter((p) => p.kind === 'mold')) {
+      let worst = 0, at = null;
+      for (const q of m.target) {
+        const ex = xAt(q.z - (m.shift || 0));
+        if (ex == null) continue;
+        const past = sign * (m.x - ex);          // how far beyond the end
+        if (past > worst) { worst = past; at = q; }
+      }
+      if (worst > tol) out.push({ m, worst, at });
+    }
+    if (!out.length) continue;
+    const w = out.reduce((a, b) => (b.worst > a.worst ? b : a));
+    say({ check: 'ends', level: 'warn', size: w.worst,
+      title: `${out.map((o) => o.m.label).join(', ')} ${out.length > 1 ? 'stand' : 'stands'} up to ${fmt(w.worst)} `
+        + `${sign < 0 ? 'aft' : 'forward'} of the ${word}`,
+      text: `The ${word} rakes, so part of ${out.length > 1 ? 'these moulds' : 'this mould'} is outside the boat - `
+        + `${out.map((o) => `${o.m.label} by ${fmt(o.worst)}`).join(', ')}. Cut as drawn it would hold the `
+        + `planks out where the ${word} pulls them in. The planks are developed from the ${word} itself here; `
+        + `trim the mould to the ${word}, or leave it out of the setup and let the ${word} be the end mould.`,
+      at: w.at, parts: out.map((o) => o.m.id) });
+  }
 }
 
 // ─── 4. the backbone against the bottom planking ──────────────────────────
@@ -301,6 +359,106 @@ function checkBackbone(model, say, fmt, tol) {
     parts: [worst.part.id, ...keel.filter((k) => k !== worst.part).map((k) => k.id)] });
 }
 
+// ─── 4b. pieces of one timber meeting end to end ──────────────────────────
+//
+// A timber too long for the stock is cut at a station, and the two pieces
+// have to butt at that station exactly. Made from samples of a traced curve,
+// a piece can stop at the last sample BEFORE the station instead of at it -
+// short by half a sample at each side of the join, and nothing on the cut
+// sheet looks wrong.
+function checkTimberJoins(model, say, fmt, tol) {
+  const byKey = new Map();
+  for (const p of model.parts.filter((q) => q.kind === 'backbone')) {
+    if (!byKey.has(p.key)) byKey.set(p.key, []);
+    byKey.get(p.key).push(p);
+  }
+  for (const pieces of byKey.values()) {
+    const span = (p) => { const xs = p.target.map((q) => q.x); return [Math.min(...xs), Math.max(...xs)]; };
+    const sorted = pieces.slice().sort((a, b) => span(a)[0] - span(b)[0]);
+    for (let i = 0; i + 1 < sorted.length; i++) {
+      const a = sorted[i], b = sorted[i + 1];
+      // Butt faces, not x extents: a timber's end is square to the line, so
+      // where the keel sweeps up into the stem the end face leans and the two
+      // pieces' x spans overlap while the faces sit tight. The outline is the
+      // line, then its offset coming back, so a's end face is a[n-1]-a[n] and
+      // b's start face is b[0]-b[2n-1]. How far apart those are ALONG the line
+      // is the gap (or, negative, the overlap).
+      const na = a.target.length / 2, nb = b.target.length / 2;
+      const T = b.target, d = { x: T[1].x - T[0].x, z: T[1].z - T[0].z };
+      const L = Math.hypot(d.x, d.z) || 1;
+      const along = (p, q) => ((q.x - p.x) * d.x + (q.z - p.z) * d.z) / L;
+      const gaps = Number.isInteger(na) && Number.isInteger(nb)
+        ? [along(a.target[na - 1], T[0]), along(a.target[na], T[2 * nb - 1])]
+        : [span(b)[0] - span(a)[1]];
+      const gap = gaps.reduce((m, g) => (Math.abs(g) > Math.abs(m) ? g : m));
+      if (Math.abs(gap) <= tol) continue;
+      const end = a.target[Number.isInteger(na) ? na - 1 : 0];
+      say({ check: 'timber', level: 'error', size: Math.abs(gap),
+        title: `${a.name} and ${b.name} ${gap > 0 ? 'stop' : 'overlap'} ${fmt(Math.abs(gap))} ${gap > 0 ? 'short of each other' : ''}`.trim(),
+        text: gap > 0
+          ? `The two pieces are cut to butt at a station, but there is ${fmt(gap)} of nothing between `
+            + `them — each stops short of the station mark. Cut as drawn, the timber has a gap there.`
+          : `The two pieces overlap by ${fmt(-gap)} where they should butt at a station.`,
+        at: { x: end.x + gap / 2, y: 0, z: end.z }, parts: [a.id, b.id] });
+    }
+  }
+}
+
+// ─── 4c. the plank ends against the stem ──────────────────────────────────
+//
+// Each plank ends on the stem, and the stem is CURVED - round the forefoot it
+// can be nearly a quarter circle. A plank end that runs straight from one
+// landing to the next cuts across that curve and stops short of the stem in
+// the middle. The stem timber is made by backbone.js from the traced line; the
+// plank ends by the planking from the landings. Two paths, one edge.
+function checkStemFit(model, say, fmt, tol) {
+  const stem = model.parts.filter((p) => p.kind === 'backbone' && p.key === 'stem');
+  const { planking, ends } = model.sources;
+  if (!stem.length || !planking || !ends.forward) return;
+  // The stem timber's outer edge is the traced line itself - the first half
+  // of its outline, before the offset comes back along the other side.
+  const edge = stem.flatMap((p) => p.target.slice(0, Math.floor(p.target.length / 2)));
+  const near = (q) => {
+    let best = Infinity;
+    for (let i = 0; i + 1 < edge.length; i++) {
+      const a = edge[i], b = edge[i + 1];
+      const dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+      const t = l2 < 1e-12 ? 0 : Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.z - a.z) * dz) / l2));
+      best = Math.min(best, Math.hypot(q.x - (a.x + t * dx), q.z - (a.z + t * dz)));
+    }
+    return best;
+  };
+  // Below the stem timber's foot the plank end lies against the keel, which
+  // checkBackbone measures; measured here it would read as a gap to the
+  // stem's last point.
+  const footZ = Math.min(...edge.map((q) => q.z));
+  for (const s of planking.strakes) {
+    // The plank's forward end, as the panel is cut: last rung, plus whatever
+    // points the end follows between its two landings.
+    const end = [s.edges[0].at(-1), ...(s.tip || []), s.edges[1].at(-1)];
+    let worst = 0, at = null;
+    for (let i = 0; i + 1 < end.length; i++) {
+      for (let k = 1; k < 8; k++) {
+        const a = end[i], b = end[i + 1], t = k / 8;
+        const q = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
+        if (q.z < footZ) continue;
+        // The panels are the INSIDE of the planking, which meets the stem one
+        // plank thickness in from the stem line - so that much is expected.
+        const d = near(q) - (model.settings.plankThickness || 0);
+        if (d > worst) { worst = d; at = q; }
+      }
+    }
+    if (worst <= Math.max(tol, 0.0625)) continue;
+    const last = planking.stations.length - 1;
+    say({ check: 'stem', level: worst > 0.25 ? 'error' : 'warn', size: worst,
+      title: `The "${s.name}" plank stops ${fmt(worst)} short of the stem`,
+      text: `The plank's forward end runs straight from one landing to the next, but the stem `
+        + `between them curves away from it — round the forefoot most of all — leaving a gap of up to `
+        + `${fmt(worst)} between the plank and the stem.`,
+      at, parts: [stem[0].id, ...piecesAt(model, s.name, last)] });
+  }
+}
+
 // ─── 5. laps: wider than the plank, and doubled up at the stem ────────────
 //
 // Two things the model shows about laps that the flat panels cannot.
@@ -325,14 +483,14 @@ function checkLaps(model, say, fmt, tol) {
     // The lap lies on the plank that is NOT carrying it.
     const host = lapEdge === 'upper' ? upper : lower;
     const narrow = [];
-    host.rungs.forEach((r, i) => { if (lap > r.girth + tol) narrow.push({ i, girth: r.girth, station: names[i] }); });
+    host.rungs.forEach((r, i) => { if (lap > r.girth + tol) narrow.push({ i, girth: r.girth, where: rungWhere(planking, i) }); });
     if (!narrow.length) continue;
     const pair = `"${lower.name}" and "${upper.name}"`;
     const w = narrow.reduce((a, b) => (b.girth < a.girth ? b : a));
     const ids = [...piecesAt(model, lower.name, w.i), ...piecesAt(model, upper.name, w.i)];
     say({ check: 'laps', level: 'error', size: lap - w.girth,
-      title: `The lap is wider than the "${host.name}" plank at ${label({ station: w.station })}`,
-      text: `The lap between ${pair} is ${fmt(lap)}, but at ${narrow.map((q) => label(q)).join(', ')} `
+      title: `The lap is wider than the "${host.name}" plank ${w.where.startsWith('between') ? '' : 'at '}${w.where}`,
+      text: `The lap between ${pair} is ${fmt(lap)}, but ${[...new Set(narrow.map((q) => q.where))].join(', ')} `
         + `the "${host.name}" plank is only ${fmt(w.girth)} wide on the hull, so the lap runs out past `
         + `it and shows above the next seam. Use a narrower lap there, or fewer strakes so each is wider.`,
       at: lower.edges[1][w.i], parts: ids });
@@ -355,7 +513,6 @@ function checkLaps(model, say, fmt, tol) {
 function checkGirth(model, say, fmt) {
   const { planking } = model.sources;
   if (!planking) return;
-  const names = planking.stations;
   for (const s of planking.strakes) {
     let worst = null;
     (s.rungs || []).forEach((r, i) => {
@@ -365,7 +522,7 @@ function checkGirth(model, say, fmt) {
     if (!worst) continue;
     const a = s.edges[0][worst.i], b = s.edges[1][worst.i];
     say({ check: 'girth', level: 'warn', size: worst.short,
-      title: `The "${s.name}" plank comes out ${fmt(worst.short)} narrow at ${label({ station: names[worst.i] })}`,
+      title: `The "${s.name}" plank comes out ${fmt(worst.short)} narrow ${planking.real?.[worst.i] === false ? '' : 'at '}${rungWhere(planking, worst.i)}`,
       text: `The section curves between this plank's two landings, so the mould is ${fmt(worst.short)} `
         + `longer around than the straight panel spans. Laid on, the plank stops short of its `
         + `upper landing. Add a strake here, or add the shortfall to the panel's edge.`,
@@ -387,7 +544,7 @@ function checkDistortion(model, say, fmt) {
     const i = worst + 1;
     const a = s.edges[0][i], b = s.edges[1][i - 1];
     say({ check: 'twist', level: 'warn', size: bays[worst],
-      title: `The "${s.name}" plank twists ${fmt(bays[worst])} between ${names[i - 1]} and ${names[i]}`,
+      title: `The "${s.name}" plank twists ${fmt(bays[worst])} between ${names[realAround(planking.real, i - 1)[0]]} and ${names[realAround(planking.real, i)[1]]}`,
       text: `Flat plywood cannot take this bay's shape exactly: the panel's diagonal comes out `
         + `${fmt(bays[worst])} different from the hull's. Paper will crease or buckle here; ply will `
         + `need edge-setting. A station in this bay, or a narrower strake, fixes it.`,
