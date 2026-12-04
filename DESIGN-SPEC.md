@@ -6,7 +6,7 @@ knees, seats, buoyancy, a rig, oarlocks. Pick each one from a checklist, adjust
 it with a few numbers, and see it come out as cut parts, a stock list, steps in
 the build and weight in the Float tab.
 
-Status: **draft for review, 2026-12-04.** Phase 0 (hydrostatics, the Float tab)
+Status: **reviewed 2026-12-04; decisions in section 10, folded in below.** Phase 0 (hydrostatics, the Float tab)
 is built. Everything else is a proposal. The questions for Theo are at the end.
 
 ---
@@ -84,11 +84,21 @@ thumb, labelled as such in the app.
 
 ### 4.1 Frames
 
-- **Moulds left in as frames** (common in glued-lap ply). Each mould is cut as
-  a ring: its outline less a frame width, with notches (joggles) where the laps
-  cross it. You set: frame width (**2″**), which stations. Checked: the joggles
-  against the lap positions from the planking; the ring against the hull
-  inside the planking.
+- **Moulds left in as frames.** This is **built first** (decision 1). Each
+  mould is cut with notches (joggles) where the laps cross it, so the planks
+  bear on it all round and it can stay in the boat.
+  - While planking, the mould stays **whole**, because it is still holding the
+    shape.
+  - Each mould carries **cut-out lines, marked and not cut**: a frame ring of a
+    set width (**2″**). It keeps solid ground at the keel and at the sheer,
+    where the inwale lands. You cut it out by hand after the hull is planked,
+    as much or as little as you want.
+  - Per mould you choose: ring frame, part-ring (open above a seat), or
+    **left solid**. A solid mould under a seat is a tank bulkhead already
+    (4.4).
+
+  Checked: the joggles against the lap positions from the planking, and the
+  ring against the hull inside the planking.
 - **Sawn frames** at chosen stations, with floors across the keel. Same
   shape logic as the mould ring, set at any x.
 - **Steam-bent ribs** (traditional lapstrake). Spacing (**every 6–9″**), size.
@@ -131,9 +141,19 @@ thumb, labelled as such in the app.
   already makes. The tops are flat panels. Their volume comes from `hydro.js`,
   integrating between the bulkheads.
 - **Foam blocks** as an alternative: a volume, and where it goes.
-- **Checked against a target**: enough air to float the swamped boat with a
-  margin, and level, so it can be bailed. The Float tab grows a "swamped" case.
-  Wood floats by itself and that counts; metal fittings and ballast do not.
+- **Checked against two targets** (decision 3):
+  1. **Swamped, crew aboard, it floats level enough to bail.** The lowest point
+     of the sheer stays clear of the water by a margin. **3″** is a rule of
+     thumb for bailing in a chop. It must also float near-level fore and aft
+     and side to side, so the tanks are split fore and aft around the centre
+     of gravity.
+  2. **Capsized, it does not sink.** Air in the tanks, plus the wood's own
+     buoyancy, is more than everything that sinks: hull, rig, fittings, gear.
+     The crew in the water float themselves. Tanks placed high and outboard
+     also keep it from settling upside down.
+
+  The Float tab grows "swamped" and "capsized" cases. Wood floats by itself
+  and that counts; metal fittings and ballast do not.
 
 ### 4.5 Rowing
 
@@ -144,9 +164,28 @@ thumb, labelled as such in the app.
 
 ### 4.6 Rig
 
+- **Decided default** (decision 2): a sailing rig.
+  - The mast and boom **come down** for trailering or rowing: an unstayed mast,
+    stepped through a partner into a step, with every spar short enough to
+    stow inside the boat.
+  - The default sail is a **single gaff mainsail** (decision 6): four-sided,
+    with the gaff along its head and the boom along its foot, both on jaws
+    that sit round the mast.
+    - It needs **two halyards**, throat and peak. The gaff and boom slide off
+      the mast, so the whole rig strikes into the boat.
+    - A gaff rig wants a shorter mast than a triangular sail of the same area,
+      which helps it stow.
+  - A **gaff ketch** (two unstayed masts, gaff main and a smaller mizzen) is
+    the other option.
+  - Past about 16′, an unstayed gaff mast gets heavy. There the options are a
+    light shroud and forestay set, or a **tabernacle** (a hinged mast foot)
+    so the mast still comes down.
+  - The spars go in the stock list, laminated from big-box stock: mast, gaff,
+    boom, and the jaws, cut as sheet parts.
 - **Mast step** on the hog and **mast partner** (in a thwart or a partner
-  knee). You set: rig type (sprit, balanced lug, gunter, leg-o'-mutton) and
-  sail area. The mast x comes from balance: the sail's centre of effort leads
+  knee), sized so the mast lifts straight out. You set: rig type (gaff by
+  default, gaff ketch, balanced lug, sprit, gunter, leg-o'-mutton) and sail
+  area. The mast x comes from balance: the sail's centre of effort leads
   the hull's centre of lateral resistance by **about 5–15% of LWL**, depending
   on rig. The app works out the centre of lateral resistance from the profile
   and the board. Checked: the hole in the partner against the step, plumb or
@@ -172,6 +211,19 @@ needs its own output:
 - **Stock list**: for each piece, the finished section, length, bevel (and
   whether it changes along the length), and where the scarfs go. The pieces
   are grouped by section so you can buy lumber off the list.
+- **It speaks big-box sizes** (decision 4).
+  - Lumber is listed by nominal size, with the actual size beside it: 1×2 is
+    ¾ × 1½″, 1×4 is ¾ × 3½″, 2×4 is 1½ × 3½″.
+  - Lengths are 8, 10, 12 and 16′. Anything longer is scarfed, and the list
+    says where.
+  - Strips are ripped from wider boards. A bent inwale is two or three thin
+    strips laminated, not one stick.
+  - Species are what big-box stores carry: Douglas fir, pine, poplar, and
+    cedar where stocked.
+  - The list warns against pressure-treated lumber (glue fails on it) and red
+    oak (open-grained; it wicks water and rots).
+  - Big-box plywood is not marine ply. The list says so wherever it calls for
+    ply that stays wet.
 - In the PDF and the zip, beside the cut sheets.
 - In the 3D view, drawn as a section swept along its curve.
 
@@ -264,22 +316,28 @@ existing nest unchanged.
 |---|---|---|
 | 0 | Hydrostatics + Float tab | **built** |
 | 1 | `hullquery.js`, feature registry, stock list, Outfit tab; inwale/outwale, breasthook, quarter knees, thwarts, risers | a Pooduck with gunwales and seats comes out of the PDF, the nest and the build |
-| 2 | Frames: moulds-as-frames with joggles, sawn frames, ribs, floors, floorboards | joggles match the laps by check |
-| 3 | Buoyancy tanks / foam, swamped case in Float | the swamped boat floats level, by the numbers |
+| 2 | Frames: **moulds left in** with joggles and marked cut-out lines first; then sawn frames, ribs, floors, floorboards | joggles match the laps by check; cut-out lines on every mould |
+| 3 | Buoyancy tanks / foam; swamped and capsized cases in Float | swamped with crew: bailable freeboard, near level; capsized: does not sink |
 | 4 | Weights and centres from every feature; trim and GM | the Float tab shows the whole boat, not the bare hull |
-| 5 | Rowing (oarlocks, oars) and rig (step, partner, trunk, rudder), with CE/CLR balance | mast position comes out of the balance rule, and its hole lines up |
+| 5 | Rig (removable gaff, or gaff ketch: step, partner, spars, board trunk, rudder) with CE/CLR balance; rowing (oarlocks, oars) | mast position comes out of the balance rule, its hole lines up, and every spar stows inside the boat |
 | 6 | Derive from a parent; archetypes A–E (section 8); sternpost for double-enders | a færing-type double-ender lofted, planked and built |
 
-## 10. Questions for Theo
+## 10. Questions for Theo (answered 2026-12-04)
 
 1. **How is your Pooduck framed?** Moulds left in, sawn frames, ribs, or
    frameless glued-lap with just floors? That decides what phase 2 builds
-   first.
+   first. - I don't have a preference, all options would be nice, but let's start with the simplest of Moulds/stations left in that can be hand cut to create space or options as needed after hull is completed.
 2. **Rig, or oars only?** If a rig, which type? That decides whether phase 5
-   is early or late.
+   is early or late. - Default to rig for sailing.  Mast and boom that can be takedn down (for trailering or rowing).  Default to ketch rig or single mainsail (i forget what it's called, the big square sail).
 3. **Buoyancy standard**: "floats swamped with crew aboard, level enough to
-   bail", or something stricter?
+   bail", or something stricter? - level enough to bail, and flotation so that if it flips over it wont sink.
 4. **Lumber**: what sections can you actually buy? The stock list should
-   speak in the sizes at your yard.
+   speak in the sizes at your yard. - preetty much all sizes available at big box hardware store e.g. homedepot
 5. **Phase 1 order**: gunwales and seats first is my suggestion, because
-   they're the most visible and they exercise the stock list. Agree?
+   they're the most visible and they exercise the stock list. Agree? - Agree
+
+**Follow-up:**
+
+6. **"The big square sail" with a boom**: is that a balanced lug, a square
+   sail or a gaff? - **Gaff** (answered 2026-12-04). The default is a single
+   gaff main, with a gaff ketch as the option (4.6).
