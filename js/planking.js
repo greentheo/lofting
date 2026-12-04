@@ -251,6 +251,9 @@ export function buildStrakes(preparedSections, opts = {}) {
     const count = perStation[0][r].landings.length - 1;
     for (let k = 0; k < count; k++) {
       const edges = [[], []];
+      // The landings themselves, before any lap is added: where the plank
+      // actually lies against the moulds. The outfit is checked against these.
+      const landings = [[], []];
       const rungs = [];
       // Which edge of this plank runs UNDER its neighbour, and so has to carry
       // the lap. Depends on what the traced line means, which depends on the
@@ -265,6 +268,8 @@ export function buildStrakes(preparedSections, opts = {}) {
         const hi = lapsUp ? alongSection(s.points, L[k + 1], lap) : L[k + 1];
         edges[0].push({ x: lo.x ?? s.x, y: lo.y, z: lo.z });
         edges[1].push({ x: hi.x ?? s.x, y: hi.y, z: hi.z });
+        landings[0].push({ x: L[k].x ?? s.x, y: L[k].y, z: L[k].z });
+        landings[1].push({ x: L[k + 1].x ?? s.x, y: L[k + 1].y, z: L[k + 1].z });
         // A plank has to reach from landing to landing OVER the hull, so what it
         // must span is the girth. The development lays out the straight chord.
         // Where the section curves between two landings those differ, and the
@@ -277,7 +282,7 @@ export function buildStrakes(preparedSections, opts = {}) {
       const region = perStation[0][r].name;
       strakes.push({
         name: count === 1 ? region : `${region}-${k + 1}`,
-        region, index: k, edges, rungs,
+        region, index: k, edges, landings, rungs,
         tip: stemTip(usable[usable.length - 1], edges[0].at(-1), edges[1].at(-1)),
         from: perStation[0][r].from, to: perStation[0][r].to,
       });

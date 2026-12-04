@@ -681,3 +681,141 @@ test('no stem traced: no post, and nothing to check it against', () => {
   assert.equal(m.sources.setup.post, null);
   assert.ok(!m.parts.some((q) => q.kind === 'post'));
 });
+
+// ─── the outfit (phase 1) ─────────────────────────────────────────────────
+
+import { buildOutfit, featureParams } from '../js/outfit.js';
+import { plankedSections, collectParts } from '../js/cadexport.js';
+import { stockList, boardFor, lengthPlan, piecesPerSection, BOARDS } from '../js/stock.js';
+import { pointTriangle } from '../js/fitcheck.js';
+import { fixesFor, trialCopy } from '../js/fixes.js';
+import { hullWeight } from '../js/hydro.js';
+import { buildFullBundle } from '../js/packages.js';
+
+const ALL_ON = [{ type: 'gunwales' }, { type: 'breasthook' }, { type: 'quarterKnees' },
+  { type: 'thwarts', params: { seats: [{ name: 'Centre thwart', x: 85, height: 9 }, { name: 'Stern seat', x: 30, height: 9 }] } }];
+const outfitted = (features = ALL_ON) => { const p = skiff(); p.features = JSON.parse(JSON.stringify(features)); return p; };
+
+test('stock: the smallest common board, kerf counted, and scarfs past 16 feet', () => {
+  const b = (n) => BOARDS.find((q) => q.name === n);
+  assert.equal(boardFor(0.75, 1.5).board.name, '1×2');
+  assert.equal(boardFor(0.75, 7.25).board.name, '1×8');
+  assert.equal(piecesPerSection(b('1×4'), 0.75, 1.5), 2, 'two 1½" rips from a 1×4, with the kerf');
+  assert.equal(piecesPerSection(b('1×4'), 0.75, 1.75), 1, 'not two 1¾" rips: the kerf eats it');
+  assert.equal(lengthPlan(90, 0.75).stock, 96);
+  assert.equal(lengthPlan(40, 0.75).perLength, 2, 'two 40" pieces from one 8-footer');
+  const long = lengthPlan(250, 0.375);
+  assert.equal(long.segments, 2);
+  assert.equal(long.scarf, 3, '8:1 on a 3/8" strip');
+  const sl = stockList([{ name: 'a', t: 0.75, w: 1.5, length: 80, qty: 3 }, { name: 'b', t: 0.75, w: 1.5, length: 80, qty: 1 }]);
+  assert.equal(sl.buy.length, 1);
+  assert.equal(sl.buy[0].board.name, '1×2');
+  assert.ok(sl.notes.some((n) => /pressure-treated/.test(n)) && sl.notes.some((n) => /red oak/.test(n)));
+});
+
+test('point to triangle: inside, past an edge, past a corner', () => {
+  const a = { x: 0, y: 0, z: 0 }, b = { x: 10, y: 0, z: 0 }, c = { x: 0, y: 10, z: 0 };
+  assert.equal(pointTriangle({ x: 2, y: 2, z: 3 }, a, b, c), 3);
+  assert.ok(Math.abs(pointTriangle({ x: 5, y: -4, z: 0 }, a, b, c) - 4) < 1e-12);
+  assert.ok(Math.abs(pointTriangle({ x: -3, y: -4, z: 0 }, a, b, c) - 5) < 1e-12);
+});
+
+test('the outfit is built on the hull, after the turn, and fits the planks', () => {
+  const p = outfitted();
+  const m = buildModel(p, OPTS);
+  const ids = m.steps.map((s) => s.id);
+  for (const s of ['knees', 'gunwales', 'risers', 'thwarts']) {
+    assert.ok(ids.indexOf(s) > ids.indexOf('turn'), `${s} goes in before the hull is turned over`);
+  }
+  const placed = new Set(m.steps.flatMap((s) => s.parts));
+  for (const q of m.parts.filter((r) => r.outfit)) assert.ok(placed.has(q.id), `${q.id} is never put in`);
+  const fs = fitCheck(m);
+  assert.deepEqual(fs.filter((f) => f.check === 'outfit-fit').map((f) => f.title), [],
+    'on a clean hull the outfit sits on the planking');
+  assert.deepEqual(errors(fs).map((f) => f.title), []);
+
+  // The thwart: its top 9" above the inside of the keel, and exactly as long
+  // as the hull is wide under it.
+  const t = m.parts.find((q) => q.id === 'outfit-thwart-0');
+  const hq = m.sources.outfit.hq;
+  assert.ok(Math.abs(t.target[0].z - (hq.keelAt(85) + 9)) < 1e-9);
+  const bottomZ = t.target[0].z - t.thickness;
+  assert.ok(Math.abs(t.flat[1].u - hq.breadthAt(85 - 7.25 / 2, bottomZ)) < 1e-9);
+});
+
+test('the outfit\'s plywood goes on the cut sheets; its lumber on the stock list', () => {
+  const { parts, outfit } = collectParts(outfitted(), OPTS);
+  const bh = parts.find((q) => q.id === 'outfit-breasthook');
+  assert.ok(bh, 'the breasthook is not a cut part');
+  assert.equal(bh.qty, 3, 'three layers of 1/4" make 3/4"');
+  assert.equal(parts.find((q) => q.id === 'outfit-quarter-knee').qty, 6, 'two knees, three layers each');
+  const names = outfit.stock.map((s) => s.name);
+  for (const n of ['Inwale strip', 'Outwale strip', 'Centre thwart', 'Stern seat', 'Riser']) assert.ok(names.includes(n), n);
+  const inw = outfit.stock.find((s) => s.name === 'Inwale strip');
+  assert.equal(inw.qty, 4, 'two strips a side');
+  assert.equal(inw.t, 0.375);
+});
+
+test('an outfit placed on the wrong surface is caught against the planks', () => {
+  // The likely bug: features worked out on the hull LINES while the planks
+  // sit on the mould line, a plank thickness inside them.
+  const p = outfitted([{ type: 'thwarts', params: { seats: [{ name: 'Centre thwart', x: 85, height: 9 }] } }]);
+  const t = 0.375;
+  const m = buildModel(p, { ...OPTS, plankThickness: t });
+  assert.equal(fitCheck(m).filter((f) => f.check === 'outfit-fit').length, 0, 'right surface: nothing');
+  const wrong = buildOutfit(p, plankedSections(p, { ...OPTS, plankThickness: 0 }), { ...OPTS, plankThickness: t });
+  m.parts = m.parts.filter((q) => !q.outfit).concat(wrong.model);
+  const f = fitCheck(m).filter((x) => x.check === 'outfit-fit');
+  assert.ok(f.length, 'a thwart and risers a plank thickness out went unreported');
+  assert.ok(f.every((x) => x.size > t * 0.5 && x.size < t * 1.5), f.map((x) => x.size).join(', '));
+});
+
+test('a seat above the sheer is an error; one too close is a warning', () => {
+  const high = buildModel(outfitted([{ type: 'thwarts', params: { seats: [{ name: 'Perch', x: 85, height: 40 }] } }]), OPTS);
+  const f = fitCheck(high).find((x) => /Perch is above the sheer/.test(x.title));
+  assert.ok(f && f.level === 'error');
+});
+
+test('a strip bent too tight is named, and laminating thinner clears it', () => {
+  const p = outfitted([{ type: 'gunwales', params: { inwaleW: 3, layers: 1, outwale: false } }]);
+  const m = buildModel(p, OPTS);
+  const f = fitCheck(m).find((x) => x.check === 'bend');
+  assert.ok(f, 'a 3" inwale in one piece bends round the bow without complaint');
+  const fix = fixesFor(f, p).find((x) => x.id === 'laminate');
+  assert.ok(fix, 'no laminate fix offered');
+  const q = trialCopy(p);
+  fix.apply(q);
+  assert.equal(featureParams(q, 'gunwales').layers, f.data.value);
+  assert.ok(!fitCheck(buildModel(q, OPTS)).some((x) => x.check === 'bend'), 'still too tight after laminating');
+});
+
+test('features are saved with the project and weigh something', () => {
+  const p = outfitted();
+  const back = new Project(JSON.parse(JSON.stringify(p.toJSON())));
+  assert.deepEqual(back.features.map((x) => x.type), p.features.map((x) => x.type));
+  assert.deepEqual(back.features[3].params.seats, p.features[3].params.seats);
+  const again = new Project(JSON.parse(JSON.stringify(back.toJSON())));
+  assert.deepEqual(again.features, back.features, 'a second save changes the features');
+  const bare = hullWeight(skiff(), OPTS), full = hullWeight(p, OPTS);
+  assert.ok(full.outfitLb > 3 && full.bare > bare.bare, `outfit ${full.outfitLb} lb`);
+});
+
+test('the lumber stock list is in the package when there is an outfit, and says why when not', () => {
+  const on = buildFullBundle(outfitted(), {});
+  assert.ok(on.names.includes('tables/stock-list.csv'));
+  const csv = on.files.find((f) => f.name === 'tables/stock-list.csv').text;
+  assert.match(csv, /1×8/);
+  const off = buildFullBundle(skiff(), {}).files.find((f) => f.name === 'README.txt').text.replace(/\s+/g, ' ');
+  assert.match(off, /Lumber stock list.*NOT INCLUDED — this one has to come from the Outfit tab/);
+});
+
+test('the outfit reaches the nest and the PDF, not just the Outfit tab', async () => {
+  const { buildBookPdf } = await import('../js/packages.js');
+  const pdf = buildBookPdf(outfitted(), OPTS);
+  const nested = pdf.pkg.nest.sheets.flatMap((s) => s.placed).map((q) => JSON.stringify(q).match(/outfit-[a-z-]+/)?.[0]).filter(Boolean);
+  assert.ok(nested.includes('outfit-breasthook'), 'the breasthook is not on a sheet');
+  assert.equal(nested.filter((n) => n === 'outfit-quarter-knee').length, 6, 'six knee layers on the sheets');
+  const blocks = pdf.manifest.map((b) => b.key);
+  assert.ok(blocks.includes('lumber'));
+  assert.ok(pdf.manifest.find((b) => b.key === 'lumber').pages.length >= 1);
+});

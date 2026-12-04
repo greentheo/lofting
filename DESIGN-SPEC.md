@@ -7,7 +7,8 @@ it with a few numbers, and see it come out as cut parts, a stock list, steps in
 the build and weight in the Float tab.
 
 Status: **reviewed 2026-12-04; decisions in section 10, folded in below.** Phase 0 (hydrostatics, the Float tab)
-is built. Everything else is a proposal. The questions for Theo are at the end.
+and phase 1 (gunwales, breasthook, quarter knees, thwarts and risers; the Outfit tab and stock list)
+are built. Everything else is a proposal.
 
 ---
 
@@ -315,7 +316,7 @@ existing nest unchanged.
 | phase | what | done when |
 |---|---|---|
 | 0 | Hydrostatics + Float tab | **built** |
-| 1 | `hullquery.js`, feature registry, stock list, Outfit tab; inwale/outwale, breasthook, quarter knees, thwarts, risers | a Pooduck with gunwales and seats comes out of the PDF, the nest and the build |
+| 1 | `hullquery.js`, feature registry, stock list, Outfit tab; inwale/outwale, breasthook, quarter knees, thwarts, risers | **built**: a Pooduck with gunwales and seats comes out of the PDF, the nest and the build |
 | 2 | Frames: **moulds left in** with joggles and marked cut-out lines first; then sawn frames, ribs, floors, floorboards | joggles match the laps by check; cut-out lines on every mould |
 | 3 | Buoyancy tanks / foam; swamped and capsized cases in Float | swamped with crew: bailable freeboard, near level; capsized: does not sink |
 | 4 | Weights and centres from every feature; trim and GM | the Float tab shows the whole boat, not the bare hull |

@@ -446,6 +446,31 @@ See DESIGN-SPEC.md for where this is going: features (frames, gunwales,
 seats, buoyancy, rig) that carry their own weight, so the tab can give the
 whole boat's trim and stability.
 
+### The rest of the boat (the Outfit tab)
+
+A fixed list of the parts a wooden boat needs beyond its shell, switched on
+from a checklist and adjusted with a few numbers. Phase 1 has the sheer and
+the seats:
+
+- **Gunwales**: an inwale inside the planking and an outwale outside it, along
+  the sheer, laminated from thin strips. If a strip is bent tighter than about
+  50 times its own thickness, the build says so and offers more, thinner
+  strips.
+- **Breasthook** across the bow and a **quarter knee** in each stern corner,
+  glued up in layers of the plank ply. The inwales butt into them.
+- **Thwarts** on a **riser** along each side. Each seat has a position and a
+  height above the inside of the keel. Its length and end bevels come from the
+  hull at that place.
+
+Each part is shaped in place on the inside of the planking (the mould line),
+checked against the planks in the Build tab, then flattened. Plywood parts go
+on the cut sheets with the planks. Lumber goes on a **stock list** in the
+sizes a big-box store sells: the smallest common board each piece can be
+ripped from, with the saw kerf counted, and an 8:1 scarf where a piece is
+longer than 16 feet. Every part has its own step in the build, after the
+turnover. Its weight counts in the Float tab. The PDF and the .zip get a
+lumber section (`tables/stock-list.csv`).
+
 ### The transom
 
 A raked transom is **foreshortened in every view on the plan** — the body plan
@@ -1024,8 +1049,9 @@ npm run serve
 
 ## Not there yet
 
-- **The rest of the boat in the virtual build.** Thwarts, inwales, breasthook and
-  knees are not modelled, so the build stops at the shell, backbone and transom.
+- **The rest of the outfit.** Gunwales, breasthook, quarter knees, thwarts and
+  risers are in (the Outfit tab). Frames, buoyancy, rowing and the rig are
+  not yet; DESIGN-SPEC.md has the order.
 - **Laps in 3D.** Every lapstrake plank is developed on the mould line, so in
   the Build view the thick planks pass through each other at a lap rather than
   the upper one riding outside the lower. The cut shapes are right; the picture

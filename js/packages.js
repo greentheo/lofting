@@ -19,6 +19,7 @@ import { assemblyOutlines, explodedLayout } from './assembly.js';
 import { nestPartsShape } from './nesting.js';
 import { buildTable, cellText, toCSV } from './offsets.js';
 import { strongbackTable, stemPostText } from './setup.js';
+import { stockList, feet } from './stock.js';
 import { checkProject } from './fitcheck.js';
 import { pinNotes } from './fixes.js';
 import { centrelineDrift } from './sections.js';
@@ -50,7 +51,7 @@ export function buildPackage(project, opts = {}) {
     paper: 'letter', ...opts,
   };
 
-  const { parts: allParts, planking, sections, transom, setup: partSetup } =
+  const { parts: allParts, planking, sections, transom, setup: partSetup, outfit } =
     collectParts(project, settings);
   const selected = settings.selectedIds
     ? allParts.filter((p) => settings.selectedIds.has(p.id))
@@ -148,7 +149,7 @@ export function buildPackage(project, opts = {}) {
 
   return {
     project, settings, parts: selected, allParts, planking, sections, hull, transom,
-    setup: partSetup, table: buildTable(project), loft, nest, warnings, empty,
+    setup: partSetup, outfit, table: buildTable(project), loft, nest, warnings, empty,
     unitLabel: (v) => formatLength(v, project.output.unitMode),
   };
 }
@@ -171,6 +172,14 @@ export const BLOCKS = [
     blurb: 'Built upside down: how high each mould stands and how long its leg is.',
     pdf: setupPages,
     files: setupFiles,
+  },
+  {
+    key: 'lumber',
+    title: 'Lumber stock list',
+    blurb: 'The lumber for the outfit - gunwales, risers, thwarts - in big-box board sizes, and what to cut from it.',
+    supplied: 'the Outfit tab (switch on gunwales, knees or thwarts)',
+    pdf: stockPages,
+    files: stockFiles,
   },
   {
     key: 'sections',
@@ -418,6 +427,62 @@ function setupPages(pkg) {
       + 'above, and the hull comes out fair.', stemPostText(setup.post, u)].filter(Boolean).join('  '),
     paper: pkg.settings.paper,
   }).pages;
+}
+
+function stockRows(pkg) {
+  const stock = pkg.outfit?.stock || [];
+  return stock.length ? stockList(stock) : null;
+}
+
+/** Lumber sizes as a builder reads them: fractions of an inch. */
+function frac(v) {
+  const s16 = Math.round(v * 16), whole = Math.floor(s16 / 16);
+  let n = s16 % 16, d = 16;
+  while (n && n % 2 === 0) { n /= 2; d /= 2; }
+  return `${whole || !n ? whole : ''}${whole && n ? ' ' : ''}${n ? `${n}/${d}` : ''}"`;
+}
+
+function stockPages(pkg) {
+  const sl = stockRows(pkg);
+  if (!sl) return [];
+  const u = pkg.unitLabel;
+  const buy = layoutTable({
+    title: `${pkg.project.name} — stock list`,
+    subtitle: 'Lumber for the outfit, in big-box board sizes. Plywood parts are on the cut sheets.',
+    head: ['Buy', 'Board', 'Actual', 'Length', 'For'],
+    rows: sl.buy.map((b) => [String(b.count), b.board.name, `${frac(b.board.t)} x ${frac(b.board.w)}`,
+                             feet(b.length), [...new Set(b.for)].join(', ')]),
+    note: sl.notes.join('  '),
+    paper: pkg.settings.paper,
+  }).pages;
+  const cut = layoutTable({
+    title: `${pkg.project.name} — what to cut`,
+    subtitle: 'Finished sizes. Lengths include an inch to square the ends.',
+    head: ['Piece', 'Qty', 'Finished', 'Length', 'From', 'Notes'],
+    rows: sl.lines.map((l) => [l.name, String(l.qty), `${frac(l.t)} x ${frac(l.w)}`, u(l.length),
+      `${l.board.name} ${feet(l.stock)}`,
+      [l.note, l.cut ? `bottom face ${u(l.cut.aft)} aft, ${u(l.cut.fore)} fwd; ends bevelled ${l.cut.bevelDeg.toFixed(0)} deg` : '',
+       l.segments > 1 ? `${l.segments} boards, scarfed 8:1` : ''].filter(Boolean).join('; ')]),
+    note: '',
+    paper: pkg.settings.paper,
+  }).pages;
+  return [...buy, ...cut];
+}
+
+function stockFiles(pkg) {
+  const sl = stockRows(pkg);
+  if (!sl) return [];
+  return [{
+    name: 'tables/stock-list.csv',
+    text: csv([
+      ['buy', 'board', 'actual_thickness', 'actual_width', 'length_ft'],
+      ...sl.buy.map((b) => [b.count, b.board.name, b.board.t, b.board.w, Math.round(b.length / 12)]),
+      [],
+      ['piece', 'qty', 'thickness', 'width', 'length', 'board', 'per_section', 'scarf_segments', 'note'],
+      ...sl.lines.map((l) => [l.name, l.qty, l.t.toFixed(4), l.w.toFixed(4), l.length.toFixed(3),
+                              l.board.name, l.perSection, l.segments, l.note || '']),
+    ]),
+  }];
 }
 
 function setupFiles(pkg) {

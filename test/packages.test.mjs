@@ -127,7 +127,10 @@ test('a block the app must hand in says so when it is missing', () => {
   // Handed in, it lands in the zip like anything else.
   const withPng = buildFullBundle(makeProject(), { planOverlay: new Uint8Array([137, 80, 78, 71]) });
   assert.ok(withPng.names.includes('drawings/plan-overlay.png'));
-  assert.doesNotMatch(withPng.files.find((f) => f.name === 'README.txt').text, /NOT INCLUDED/);
+  // (The lumber stock list is the other block the app hands in - from the
+  // Outfit tab - so the overlay's own line is the one that must go.)
+  assert.doesNotMatch(withPng.files.find((f) => f.name === 'README.txt').text.replace(/\s+/g, ' '),
+    /NOT INCLUDED — this one has to come from the app/);
 });
 
 // ─── the content itself ───────────────────────────────────────────────────

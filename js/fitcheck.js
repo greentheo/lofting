@@ -74,6 +74,7 @@ export function fitCheck(model, opts = {}) {
   checkDistortion(model, say, fmt);
   checkButts(model, say);
   checkUncut(model, say);
+  checkOutfit(model, say, fmt, tol);
 
   const rank = { error: 0, warn: 1, note: 2 };
   return out.sort((a, b) => rank[a.level] - rank[b.level] || b.size - a.size);
@@ -620,4 +621,74 @@ function checkUncut(model, say) {
         + `Use longer stock, a smaller scale, or scarf two sheets.`,
       at: mid, parts: ids });
   }
+}
+
+// ─── 9. the outfit against the planking ───────────────────────────────────
+//
+// An inwale, a riser, a thwart end and a knee's edge are all placed by
+// outfit.js from the planking SECTIONS, interpolated. The planks themselves
+// are the developed strips. Two calculations of one surface: where an outfit
+// part should bear on the planking, measure how far it is from the planks.
+function checkOutfit(model, say, fmt, tol) {
+  for (const f of model.sources?.outfit?.findings || []) say({ parts: [], ...f });
+  // The planks between their landings - where a thwart or a riser actually
+  // bears - not the lap allowance, which is stepped on past the landing.
+  const tris = [];
+  for (const s of model.sources?.planking?.strakes || []) {
+    const [A, B] = s.landings || s.edges;
+    for (let i = 0; i + 1 < A.length; i++) {
+      tris.push([A[i], A[i + 1], B[i + 1]], [A[i], B[i + 1], B[i]]);
+    }
+  }
+  if (!tris.length) return;
+  // Only between the first and last full sections: in the end bays the planks
+  // are fanned round the stem and onto the transom (the stem and transom
+  // checks measure those), and a flat quad across the bay is not the plank.
+  const inner = model.sources?.outfit?.hq?.inner || [];
+  const lo = inner.length ? inner[0].x : -Infinity, hi = inner.length ? inner[inner.length - 1].x : Infinity;
+  const limit = Math.max(tol, 1 / 16);
+  for (const part of model.parts) {
+    if (!part.outfit || !part.contacts?.length) continue;
+    let worst = { d: 0, at: null };
+    for (const q of part.contacts) {
+      if (q.x < lo || q.x > hi) continue;
+      const p = { x: q.x, y: Math.abs(q.y), z: q.z };
+      let best = Infinity;
+      for (const t of tris) best = Math.min(best, pointTriangle(p, t[0], t[1], t[2]));
+      if (best > worst.d) worst = { d: best, at: q };
+    }
+    if (worst.d <= limit) continue;
+    say({ check: 'outfit-fit', level: worst.d > 0.25 ? 'error' : 'warn', size: worst.d,
+      title: `${part.name} stands ${fmt(worst.d)} off the planking`,
+      text: 'Where it should bear on the inside of the planks, it is this far from them. The part is placed '
+        + 'from the hull sections; the planks are developed between the landings - where they disagree, '
+        + 'scribe the part to the boat.',
+      at: worst.at, parts: [part.id] });
+  }
+}
+
+/** Distance from a point to a triangle (Ericson's closest-point method). */
+export function pointTriangle(p, a, b, c) {
+  const sub = (u, v) => ({ x: u.x - v.x, y: u.y - v.y, z: u.z - v.z });
+  const dot = (u, v) => u.x * v.x + u.y * v.y + u.z * v.z;
+  const at = (s, t) => ({ x: a.x + s * ab.x + t * ac.x, y: a.y + s * ab.y + t * ac.y, z: a.z + s * ab.z + t * ac.z });
+  const dist = (q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+  const d1 = dot(ab, ap), d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return dist(a);
+  const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return dist(b);
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return dist(at(d1 / (d1 - d3), 0));
+  const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return dist(c);
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return dist(at(0, d2 / (d2 - d6)));
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+    return dist({ x: b.x + w * (c.x - b.x), y: b.y + w * (c.y - b.y), z: b.z + w * (c.z - b.z) });
+  }
+  const den = 1 / (va + vb + vc);
+  return dist(at(vb * den, vc * den));
 }

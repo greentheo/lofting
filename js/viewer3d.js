@@ -17,7 +17,7 @@ import { prepareFold, foldPositions, stagingPose } from './fold.js';
 const COLORS = {
   bottom: 0x3a8edc, side: 0xe6912d, hull: 0x78b45a,
   strake: [0x3a8edc, 0x4fb6a8, 0x9ac24a, 0xe6c32d, 0xe6912d, 0xd8644a, 0xb05ac8],
-  mold: 0xc9a46a, backbone: 0x9a6a3c, transom: 0xb98a52, strongback: 0x6b5b4a,
+  mold: 0xc9a46a, backbone: 0x9a6a3c, transom: 0xb98a52, strongback: 0x6b5b4a, outfit: 0xe2c28f,
   leg: 0x8c7a62, select: 0xff3d8b, lined: 0xff3b30, join: 0xffd24d, curve: 0xffffff,
   pin: 0x2ee6a6, pinDone: 0x7a8494,
 };
@@ -259,6 +259,52 @@ export function createViewer(host, cb = {}) {
       return entry;
     }
 
+    if (part.kind === 'stick') {
+      // Lumber along a path: four corners per point, swept into a closed bar.
+      const R = part.rails, m = R.length;
+      const P = new Float32Array(m * 4 * 3);
+      R.forEach((r, i) => r.forEach((c, k) => P.set([c.x, c.y, c.z], (i * 4 + k) * 3)));
+      const idx = [];
+      for (let i = 0; i + 1 < m; i++) {
+        for (let k = 0; k < 4; k++) {
+          const a = i * 4 + k, b = i * 4 + ((k + 1) % 4), c = a + 4, d = b + 4;
+          idx.push(a, b, d, a, d, c);
+        }
+      }
+      idx.push(0, 1, 2, 0, 2, 3);
+      const e = (m - 1) * 4;
+      idx.push(e, e + 2, e + 1, e, e + 3, e + 2);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(P, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, material(COLORS.outfit));
+      group.add(mesh); entry.meshes.push(mesh);
+      return entry;
+    }
+
+    if (part.kind === 'board') {
+      // A flat plate in place, thickened towards `toward` (down, for a seat or knee).
+      const contour = part.flat.map((q) => new THREE.Vector2(q.u, q.v));
+      const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+      const n = part.target.length;
+      const P = new Float64Array(part.target.flatMap((q) => [q.x, q.y, q.z]));
+      const N = vertexNormals(P, tris, n);
+      const t = part.toward || { x: 0, y: 0, z: -1 };
+      let s = 0;
+      for (let k = 0; k < n; k++) s += N[k * 3] * t.x + N[k * 3 + 1] * t.y + N[k * 3 + 2] * t.z;
+      const out = new Float32Array(2 * n * 3);
+      thicken(P, tris, n, (part.thickness || 0.5) * (s >= 0 ? 1 : -1), out);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(out, 3));
+      geo.setIndex(shellIndex(tris, [...Array(n).keys()], n));
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, material(COLORS.outfit));
+      group.add(mesh); entry.meshes.push(mesh);
+      group.add(outlineLoop(part.target, 0xfff0d0));
+      return entry;
+    }
+
     if (part.kind === 'transom') {
       const contour = part.flat.map((q) => new THREE.Vector2(q.u, q.v));
       const tris = THREE.ShapeUtils.triangulateShape(contour, []);
@@ -495,6 +541,8 @@ export function createViewer(host, cb = {}) {
     const d = M.beam * 1.4;
     if (part.kind === 'transom') return new THREE.Vector3(-d, 0, -d * 0.4);
     if (part.kind === 'strongback' || part.kind === 'post') return new THREE.Vector3(0, 0, d * 0.6);
+    // The outfit goes in once the hull is right way up: in from above.
+    if (part.outfit) return new THREE.Vector3(0, 0, d);
     return new THREE.Vector3(0, 0, -d);
   }
 
@@ -502,6 +550,7 @@ export function createViewer(host, cb = {}) {
     const d = M.beam * 0.9;
     if (part.kind === 'mold' || part.kind === 'strongback' || part.kind === 'post') return new THREE.Vector3();
     if (part.kind === 'transom') return new THREE.Vector3(-d, 0, 0);
+    if (part.outfit) return new THREE.Vector3(0, 0, d * 0.7);
     if (part.kind === 'backbone') {
       return part.key === 'stem' ? new THREE.Vector3(d, 0, 0) : new THREE.Vector3(0, 0, -d * (part.structure ? 1.6 : 0.8));
     }

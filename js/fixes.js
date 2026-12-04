@@ -105,6 +105,19 @@ export function fixesFor(finding, project, opts = {}) {
     }
   }
 
+  // An outfit strip bent tighter than it likes: laminate it from more, thinner strips.
+  if (f.check === 'bend' && f.data?.feature && f.data.key && Number.isFinite(f.data.value)) {
+    out.push({
+      kind: 'setting', id: 'laminate',
+      label: `Laminate it from ${f.data.value} strips`,
+      detail: 'Thinner strips take a tighter bend. Same finished size, more glue lines.',
+      apply: (p) => {
+        const e = (p.features || []).find((q) => q.type === f.data.feature);
+        if (e) e.params = { ...(e.params || {}), [f.data.key]: f.data.value };
+      },
+    });
+  }
+
   if (f.check === 'butts' && !o.staggerJoins) {
     out.push({
       kind: 'setting', id: 'stagger',

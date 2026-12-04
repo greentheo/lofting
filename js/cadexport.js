@@ -11,6 +11,7 @@ import { usableStock } from './nesting.js';
 import { expandTransom, endSections } from './transom.js';
 import { backboneParts } from './backbone.js';
 import { strongbackTable, moldSetupNotes, stationLabel } from './setup.js';
+import { buildOutfit } from './outfit.js';
 import { formatLength } from './units.js';
 import { namePlacement, notePlacements, markPlacements } from './labels.js';
 
@@ -387,7 +388,11 @@ export function collectParts(project, opts = {}) {
     if (!seen.has(q.strake)) seen.set(q.strake, rank++);
     q.order = seen.get(q.strake);
   }
-  return { parts, planking, sections, transom, setup, planked };
+  // The rest of the boat, worked out from the same planking sections. Its
+  // plywood parts are cut like any other part; its lumber is the stock list.
+  const outfit = buildOutfit(project, planked, settings);
+  parts.push(...outfit.sheet);
+  return { parts, planking, sections, transom, setup, planked, outfit };
 }
 
 const partLayer = (part) => (part.kind === 'mold' ? 'MOLD'

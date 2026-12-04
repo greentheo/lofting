@@ -122,6 +122,9 @@ export class Project {
     // The builder's own notes, pinned to a place on the boat in the Build tab:
     // [{id, at: {x, y, z}, part, note, created}], boat coordinates.
     this.pins = (data.pins || []).map((p) => ({ ...p, at: { ...p.at } }));
+    // The outfit, as switched on in the Outfit tab: [{type, enabled, params}].
+    // Only what was chosen is saved; the parts are worked out from the hull.
+    this.features = (data.features || []).map((f) => ({ ...f, params: JSON.parse(JSON.stringify(f.params || {})) }));
     // Keep generated ids from colliding with ids restored from a saved file.
     for (const o of [...this.views, ...this.curves]) {
       const n = Number(String(o.id).slice(1));
@@ -156,7 +159,7 @@ export class Project {
       stations: this.stations, views: this.views.map((v) => v.toJSON()),
       curves: this.curves.map((c) => c.toJSON()),
       mask: this.mask, snap: this.snap, output: this.output, spacingChain: this.spacingChain,
-      pins: this.pins,
+      pins: this.pins, features: this.features,
     };
   }
 }

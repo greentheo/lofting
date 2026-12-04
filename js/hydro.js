@@ -226,10 +226,10 @@ export function hullWeight(project, settings = {}, opts = {}) {
   const scale = settings.scale || 1;
   const ply = opts.plyThickness > 0 ? opts.plyThickness
     : settings.plankThickness > 0 ? settings.plankThickness : 0.25;
-  const { parts } = collectParts(project, { ...settings, mirror: false });
+  const { parts, outfit } = collectParts(project, { ...settings, mirror: false });
   const siding = Math.max(0.15, (settings.backboneThickness ?? 0.75) * scale * 1.5);
   const lines = [];
-  let shell = 0, timber = 0;
+  let shell = 0, timber = 0, knees = 0;
   for (const p of parts) {
     const area = outlineArea(p.outline || []) * (p.qty || 1);
     if (!area) continue;
@@ -237,14 +237,24 @@ export function hullWeight(project, settings = {}, opts = {}) {
       shell += area;
     } else if (p.kind === 'backbone' || p.kind === 'structure') {
       timber += area;
+    } else if (p.kind === 'outfit') {
+      knees += area;
     }
   }
   const shellLb = ((shell * ply) / IN3_PER_FT3) * plyDensity;
   const timberLb = ((timber * siding) / IN3_PER_FT3) * timberDensity;
-  const bare = shellLb + timberLb;
+  // The outfit: its ply parts are glued up from the plank ply; its lumber is
+  // the stock list, finished sizes.
+  const kneesLb = ((knees * ply) / IN3_PER_FT3) * plyDensity;
+  const stickIn3 = (outfit?.stock || []).reduce((s, q) => s + q.t * q.w * q.length * q.qty, 0);
+  const sticksLb = (stickIn3 / IN3_PER_FT3) * timberDensity;
+  const outfitLb = kneesLb + sticksLb;
+  const bare = shellLb + timberLb + outfitLb;
   lines.push({ what: 'planking and transom', area: shell, thickness: ply, lb: shellLb });
   lines.push({ what: 'keel, stem and outer keel', area: timber, thickness: siding, lb: timberLb });
-  return { shellLb, timberLb, bare, total: bare * (1 + allowance), allowance, ply, lines };
+  if (outfitLb > 0) lines.push({ what: 'outfit: gunwales, knees, seats, risers', lb: outfitLb });
+  return { shellLb, timberLb, outfitLb, bare, total: bare * (1 + allowance), allowance, ply, lines,
+           outfitted: (outfit?.features || []).length > 0 };
 }
 
 /**

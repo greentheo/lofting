@@ -20,6 +20,8 @@ import { fitCheck } from './fitcheck.js';
 import { fixesFor, trialFix, findingKey, pinWhere } from './fixes.js';
 import { stationLabel } from './setup.js';
 import { hydroReport } from './hydro.js';
+import { FEATURES, FEATURE_ORDER, featureParams } from './outfit.js';
+import { stockList, feet } from './stock.js';
 import { norm, sub, dist, add, mul, dot, controlTangents } from './geom.js';
 
 // Bumped when the app changes. Shown on the Guide tab: browsers cache ES modules
@@ -1134,6 +1136,7 @@ function cadOptions() {
 
 function refreshSections() {
   renderFloat();
+  renderOutfit();
   const opts = cadOptions();
   const { sections, warnings } = prepareSections(S.project, opts);
   drawBodyPlan($('#body-plan'), sections);
@@ -2077,6 +2080,178 @@ function renderGuide() {
   }
 }
 
+// ─── outfit ───────────────────────────────────────────────────────────────
+// The rest of the boat: features switched on here, worked out by outfit.js.
+
+/** Lumber-sized lengths: fractions of an inch to a sixteenth, or millimetres. */
+function small(v) {
+  if (!Number.isFinite(v)) return '—';
+  if (S.project.output.unitMode === 'mm') return `${Math.round(v * 25.4)} mm`;
+  const s16 = Math.round(v * 16);
+  const whole = Math.floor(s16 / 16);
+  let n = s16 % 16, d = 16;
+  while (n && n % 2 === 0) { n /= 2; d /= 2; }
+  const frac = n ? `${n}/${d}` : '';
+  if (whole >= 24) {
+    const ft = Math.floor(whole / 12), inch = whole % 12;
+    return `${ft}′ ${inch}${frac ? ` ${frac}` : ''}″`;
+  }
+  return `${whole || !frac ? whole : ''}${whole && frac ? ' ' : ''}${frac}″`;
+}
+
+function featureEntry(type) {
+  return (S.project.features || []).find((f) => f.type === type) || null;
+}
+
+function setFeature(type, change) {
+  if (!S.project.features) S.project.features = [];
+  let f = featureEntry(type);
+  if (!f) { f = { type, enabled: true, params: FEATURES[type].defaults() }; S.project.features.push(f); }
+  change(f);
+  afterProjectChange();
+}
+
+/** A thwart where the load has to be centred, when that can be worked out. */
+function defaultThwartX() {
+  try {
+    const h = hydroSettings();
+    const r = hydroReport(S.project, settingsFrom(S.project), { ...h });
+    if (r.ready && r.loaded && Number.isFinite(r.loaded.lcb)) return r.loaded.lcb;
+  } catch { /* not ready */ }
+  return null;
+}
+
+function renderOutfit() {
+  const host = $('#outfit-list');
+  if (!host || $('.tab[data-tab="outfit"]').hidden) return;
+  host.textContent = '';
+  const scale = S.project.output.scale || 1;
+  const stn0 = (S.project.stations[0]?.x ?? 0) * scale;
+  const stn0Name = stationLabel(S.project.stations[0]?.name ?? '0');
+  const unit = S.project.output.unitMode;
+
+  for (const type of FEATURE_ORDER) {
+    const def = FEATURES[type];
+    const entry = featureEntry(type);
+    const on = !!entry && entry.enabled !== false;
+    const params = { ...def.defaults(), ...(entry?.params || {}) };
+    const box = el('input', { type: 'checkbox', onchange: (e) => setFeature(type, (f) => { f.enabled = e.target.checked; }) });
+    box.checked = on;
+    const card = el('div', { class: 'group outfit-card' + (on ? ' on' : '') },
+      el('label', { class: 'check' }, box, el('b', { text: ` ${def.name}` })),
+      el('p', { class: 'note', text: def.note }));
+    if (on) {
+      for (const fld of def.fields) {
+        const v = params[fld.key];
+        let input;
+        if (fld.kind === 'bool') {
+          input = el('input', { type: 'checkbox', onchange: (e) => setFeature(type, (f) => { f.params[fld.key] = e.target.checked; }) });
+          input.checked = !!v;
+          card.append(el('label', { class: 'check' }, input, ` ${fld.label}`));
+          continue;
+        }
+        if (fld.kind === 'int') {
+          input = el('input', { type: 'number', min: fld.min, max: fld.max, value: v,
+            onchange: (e) => setFeature(type, (f) => {
+              f.params[fld.key] = Math.max(fld.min, Math.min(fld.max, Math.round(Number(e.target.value)) || fld.min));
+            }) });
+        } else {
+          input = el('input', { type: 'text', value: small(v),
+            onchange: (e) => {
+              const n = parseLength(e.target.value);
+              if (Number.isFinite(n) && n > 0) setFeature(type, (f) => { f.params[fld.key] = n; });
+              else e.target.value = small(v);
+            } });
+        }
+        const why = def.why?.[fld.key];
+        card.append(el('label', { class: 'field' }, el('span', { text: fld.label + (why ? ` — ${why}` : '') }), input));
+      }
+      if (type === 'thwarts') {
+        const seats = params.seats || [];
+        const list = el('div', { class: 'seats' });
+        seats.forEach((s, i) => {
+          const pos = Number.isFinite(s.x) ? s.x : null;
+          list.append(el('div', { class: 'field row seat-row' },
+            el('label', {}, el('span', { text: 'Name' }), el('input', { type: 'text', value: s.name,
+              onchange: (e) => setFeature(type, (f) => { f.params.seats[i].name = e.target.value || `Thwart ${i + 1}`; }) })),
+            el('label', {}, el('span', { text: `From ${stn0Name}` }), el('input', { type: 'text',
+              value: pos == null ? '' : formatLength(pos - stn0, unit), placeholder: 'middle',
+              onchange: (e) => {
+                const n = parseLength(e.target.value);
+                setFeature(type, (f) => { f.params.seats[i].x = Number.isFinite(n) ? stn0 + n : null; });
+              } })),
+            el('label', {}, el('span', { text: 'Top above keel' }), el('input', { type: 'text', value: small(s.height),
+              onchange: (e) => {
+                const n = parseLength(e.target.value);
+                if (Number.isFinite(n) && n > 0) setFeature(type, (f) => { f.params.seats[i].height = n; });
+              } })),
+            el('button', { class: 'btn', text: 'Remove', onclick: () => setFeature(type, (f) => { f.params.seats.splice(i, 1); }) })));
+        });
+        const add = el('button', { class: 'btn', text: seats.length ? 'Add a thwart' : 'Add a thwart where the load wants centring',
+          onclick: () => setFeature(type, (f) => {
+            if (!f.params.seats) f.params.seats = [];
+            const x = f.params.seats.length ? null : defaultThwartX();
+            f.params.seats.push({ name: f.params.seats.length ? `Thwart ${f.params.seats.length + 1}` : 'Centre thwart',
+                                  x, height: 9 });
+          }) });
+        card.append(el('h5', { text: 'Thwarts' }), list, add,
+          el('p', { class: 'note', text: `A seat with no position goes in the middle. The Float tab says where `
+            + 'the load has to be centred to float level — that is where a lone rower sits.' }));
+      }
+    }
+    host.append(card);
+  }
+  renderStock();
+}
+
+function renderStock() {
+  const host = $('#outfit-stock');
+  if (!host) return;
+  host.textContent = '';
+  let r;
+  try { r = collectParts(S.project, cadOptions()); } catch { return; }
+  const outfit = r.outfit;
+  if (!outfit || !outfit.features.length) {
+    host.append(el('p', { class: 'note', text: 'Nothing switched on yet.' }));
+    return;
+  }
+  const sl = stockList(outfit.stock);
+  if (sl.buy.length) {
+    const buy = el('table');
+    buy.append(el('tr', {}, ...['Buy', 'Board', 'Actual', 'Length', 'For'].map((t) => el('th', { text: t }))));
+    for (const b of sl.buy) {
+      buy.append(el('tr', {}, el('td', { text: String(b.count) }), el('td', { text: b.board.name }),
+        el('td', { text: `${small(b.board.t)} × ${small(b.board.w)}` }), el('td', { text: feet(b.length) }),
+        el('td', { text: [...new Set(b.for)].join(', ') })));
+    }
+    host.append(el('div', { class: 'tablewrap' }, buy));
+
+    const cut = el('table');
+    cut.append(el('tr', {}, ...['Piece', 'Qty', 'Finished', 'Length', 'From', 'Notes'].map((t) => el('th', { text: t }))));
+    for (const l of sl.lines) {
+      const notes = [l.note];
+      if (l.cut) notes.push(`aft edge ${small(l.cut.aft)}, forward edge ${small(l.cut.fore)} at the bottom face; ends bevelled ${l.cut.bevelDeg.toFixed(0)}°`);
+      if (l.segments > 1) notes.push(`${l.segments} boards scarfed ${SCARF_TEXT(l)}`);
+      cut.append(el('tr', {}, el('td', { text: l.name }), el('td', { text: String(l.qty) }),
+        el('td', { text: `${small(l.t)} × ${small(l.w)}` }), el('td', { text: small(l.length) }),
+        el('td', { text: `${l.board.name}, ${l.perSection} from its section` }),
+        el('td', { text: notes.filter(Boolean).join('; ') })));
+    }
+    host.append(el('h5', { text: 'What to cut' }), el('div', { class: 'tablewrap' }, cut));
+  }
+  for (const u of sl.unbuyable) {
+    host.append(el('p', { class: 'note warn', text: `${u.name}: ${small(u.t)} × ${small(u.w)} is bigger than any common board — glue it up from two.` }));
+  }
+  const sheet = outfit.sheet;
+  if (sheet.length) {
+    host.append(el('p', { class: 'note', text: 'On the cut sheets with the planks: '
+      + sheet.map((p) => `${p.name} × ${p.qty} (${p.note})`).join('; ') + '.' }));
+  }
+  host.append(el('ul', { class: 'note' }, ...sl.notes.map((n) => el('li', { text: n }))));
+}
+
+const SCARF_TEXT = (l) => `with ${l.segments - 1} scarf${l.segments > 2 ? 's' : ''} ${small(l.scarf)} long (8:1)`;
+
 // ─── float ────────────────────────────────────────────────────────────────
 // Hydrostatics, from the hull lines at the build scale. See hydro.js.
 
@@ -2138,11 +2313,12 @@ function renderFloat() {
   host.append(el('h4', { text: 'What it weighs' }),
     el('p', { class: 'note', text: (h.hull > 0
       ? `Hull weight set to ${lb(r.hull)}. The estimate from the cut parts would be ${lb(w.total)}.`
-      : `Bare hull about ${lb(w.total)}: planking and transom ${Math.round(w.shellLb)} lb `
-        + `(${L(w.ply)} ply), keel and stem ${Math.round(w.timberLb)} lb, plus `
-        + `${Math.round(w.allowance * 100)}% for glue, fastenings and paint.`)
-      + ' Not counted yet: frames, inwales, gunwales, thwarts, buoyancy, spars — none of them are in the '
-      + 'cut list yet. Weigh the real hull and type it in when you can.' }));
+      : `${w.outfitted ? 'Hull and outfit' : 'Bare hull'} about ${lb(w.total)}: planking and transom `
+        + `${Math.round(w.shellLb)} lb (${L(w.ply)} ply), keel and stem ${Math.round(w.timberLb)} lb, `
+        + (w.outfitLb > 0 ? `outfit ${Math.round(w.outfitLb)} lb, ` : '')
+        + `plus ${Math.round(w.allowance * 100)}% for glue, fastenings and paint.`)
+      + ` Not counted yet: ${w.outfitted ? 'anything not in the Outfit tab - frames, ' : 'the outfit (add it in the Outfit tab), frames, '}`
+      + 'buoyancy, spars. Weigh the real hull and type it in when you can.' }));
 
   // ── conditions ──
   const cols = [
@@ -2209,6 +2385,7 @@ $('#tabs').addEventListener('click', (e) => {
   if (b.dataset.tab === 'table') refreshTable();
   if (b.dataset.tab === 'sections') refreshSections();
   if (b.dataset.tab === 'float') renderFloat();
+  if (b.dataset.tab === 'outfit') renderOutfit();
   if (b.dataset.tab === 'build') openBuild(); else closeBuild();
 });
 
@@ -2649,7 +2826,7 @@ function trialView({ fix, r, finding }) {
 /** The settings a fix can touch, so it can be taken back. */
 function fixSnapshot() {
   return JSON.stringify({
-    output: S.project.output, stations: S.project.stations,
+    output: S.project.output, stations: S.project.stations, features: S.project.features || [],
     datums: S.project.views.map((v) => v.calibration.datum || 0),
   });
 }
@@ -2670,6 +2847,7 @@ function undoFix() {
   const s = JSON.parse(B.lastFix.snap);
   S.project.output = s.output;
   S.project.stations = s.stations;
+  S.project.features = s.features || [];
   S.project.views.forEach((v, i) => { v.calibration.datum = s.datums[i] ?? 0; });
   flashHint(`Took back "${B.lastFix.label}".`);
   B.lastFix = null;

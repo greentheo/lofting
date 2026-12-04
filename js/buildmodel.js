@@ -83,7 +83,7 @@ export function buildModel(project, opts = {}) {
   // Exactly what the package cuts. The model is not allowed its own idea of
   // the boat: if the 3D view and the cut sheets were built by different code,
   // a fit in 3D would prove nothing about the plywood.
-  const { planking, transom, setup, planked } = collectParts(project, settings);
+  const { planking, transom, setup, planked, outfit } = collectParts(project, settings);
   const half = prepareSections(project, { ...settings, mirror: false });
   const ends = endSections(project, { scale, plankThickness: settings.plankThickness });
 
@@ -278,6 +278,11 @@ export function buildModel(project, opts = {}) {
     j.b = s.edges[1][j.rung];
   }
 
+  // ── the outfit ───────────────────────────────────────────────────────
+  // Made in place by outfit.js, against the same planking sections. Added
+  // after the hull is turned over, the way it is built.
+  for (const q of outfit?.model || []) parts.push(q);
+
   // ── the timeline ─────────────────────────────────────────────────────
   const ids = (pred) => parts.filter(pred).map((p) => p.id);
   const steps = [];
@@ -294,12 +299,16 @@ export function buildModel(project, opts = {}) {
   });
   push('structure', 'Outer keel / skeg', ids((p) => p.kind === 'backbone' && p.structure));
   push('turn', 'Off the moulds and turned over', [], { always: true, turn: true });
+  push('knees', 'Breasthook and quarter knees', ids((p) => p.outfit && p.step === 'knees'));
+  push('gunwales', 'Inwales and outwales, laminated along the sheer', ids((p) => p.outfit && p.step === 'gunwales'));
+  push('risers', 'Risers along each side', ids((p) => p.outfit && p.step === 'risers'));
+  push('thwarts', 'Thwarts', ids((p) => p.outfit && p.step === 'thwarts'));
 
   // ── the traced lines, for the overlay ───────────────────────────────
   const curves = Object.entries(half.edges || {}).map(([name, pts]) => ({ name, points: pts }));
 
   // ── bounds ───────────────────────────────────────────────────────────
-  const every = parts.flatMap((p) => p.target || []);
+  const every = parts.flatMap((p) => p.target || (p.rails ? p.rails.flat() : []));
   const bounds = every.length ? {
     x0: Math.min(...every.map((q) => q.x)), x1: Math.max(...every.map((q) => q.x)),
     y0: Math.min(...every.map((q) => q.y)), y1: Math.max(...every.map((q) => q.y)),
@@ -311,7 +320,7 @@ export function buildModel(project, opts = {}) {
     plankShown, plankNominal: !(settings.plankThickness > 0),
     // What the checks need, straight from the code paths that made the parts.
     sources: { planking, transom, setup, ends, timbers, half: stations,
-               planked },
+               planked, outfit },
   };
 }
 

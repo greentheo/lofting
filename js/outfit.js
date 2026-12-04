@@ -1,0 +1,436 @@
+// Outfitting: the rest of the boat, worked out from the hull.
+//
+// Phase 1 of DESIGN-SPEC.md: gunwales (inwale and outwale), the breasthook,
+// quarter knees, thwarts and the risers they sit on. Each feature is switched
+// on in project.features with a few numbers, and everything else comes from
+// the hull (hullquery.js) - change the hull and the outfit follows.
+//
+// Every part is made IN PLACE first, in the boat's coordinates, against the
+// inside of the planking; then it is put out the same pipeline as the hull:
+//   sheet  plywood parts (knees, breasthook) - nested, in the DXF and PDF
+//   stock  lumber pieces (inwales, risers, thwarts) - the stock list
+//   model  the parts in 3D, with the points that should touch the planking,
+//          which fitcheck measures against the planks themselves
+//
+// Sizes a builder buys or sits on (lumber sections, seat height) are real
+// inches and do not scale with the boat. Positions along the boat do.
+
+import { hullQuery } from './hullquery.js';
+
+export const FEATURES = {
+  gunwales: {
+    name: 'Gunwales: inwale and outwale',
+    note: 'A strip along the sheer inside the planking (inwale) and outside it (outwale). '
+      + 'Laminated from thin strips so they take the bend.',
+    defaults: () => ({ inwale: true, outwale: true, inwaleW: 0.75, inwaleH: 1, outwaleW: 0.75,
+                       outwaleH: 1, layers: 2 }),
+    fields: [
+      { key: 'inwale', label: 'Inwale', kind: 'bool' },
+      { key: 'outwale', label: 'Outwale', kind: 'bool' },
+      { key: 'inwaleW', label: 'Inwale thickness (athwartships)', kind: 'length' },
+      { key: 'inwaleH', label: 'Inwale depth', kind: 'length' },
+      { key: 'outwaleW', label: 'Outwale thickness', kind: 'length' },
+      { key: 'outwaleH', label: 'Outwale depth', kind: 'length' },
+      { key: 'layers', label: 'Laminated in strips', kind: 'int', min: 1, max: 6 },
+    ],
+    why: { inwaleW: '¾ × 1″ is usual on a 12–16′ dinghy', layers: 'two strips take a sheer bend that one stick would not' },
+  },
+  breasthook: {
+    name: 'Breasthook',
+    note: 'The knee across the bow at the sheer, tying the two sides to the stem. The inwales butt into it.',
+    defaults: () => ({ arm: 12, thickness: 0.75 }),
+    fields: [
+      { key: 'arm', label: 'Arm length along the sheer', kind: 'length' },
+      { key: 'thickness', label: 'Thickness (glued up from the plank ply)', kind: 'length' },
+    ],
+  },
+  quarterKnees: {
+    name: 'Quarter knees',
+    note: 'A knee in each corner where the sheer meets the transom. The inwales butt into them.',
+    defaults: () => ({ arm: 8, thickness: 0.75 }),
+    fields: [
+      { key: 'arm', label: 'Arm length', kind: 'length' },
+      { key: 'thickness', label: 'Thickness (glued up from the plank ply)', kind: 'length' },
+    ],
+  },
+  thwarts: {
+    name: 'Thwarts and risers',
+    note: 'Seats across the boat, resting on a riser along each side.',
+    defaults: () => ({ seats: [{ name: 'Centre thwart', x: null, height: 9 }], width: 7.25, thick: 0.75,
+                       riser: true, riserW: 0.75, riserH: 1.5, riserRun: 12 }),
+    fields: [
+      { key: 'width', label: 'Thwart width (fore and aft)', kind: 'length' },
+      { key: 'thick', label: 'Thwart thickness', kind: 'length' },
+      { key: 'riser', label: 'Risers', kind: 'bool' },
+      { key: 'riserW', label: 'Riser thickness', kind: 'length' },
+      { key: 'riserH', label: 'Riser depth', kind: 'length' },
+      { key: 'riserRun', label: 'Riser runs past the end thwarts by', kind: 'length' },
+    ],
+    why: { height: '9″ above the inside of the keel is a common rowing height', width: 'a 1×8 board' },
+  },
+};
+
+export const FEATURE_ORDER = ['gunwales', 'breasthook', 'quarterKnees', 'thwarts'];
+
+/** The feature of a type in a project, with its defaults filled in, or null if off. */
+export function featureParams(project, type) {
+  const f = (project.features || []).find((q) => q.type === type);
+  if (!f || f.enabled === false) return null;
+  return { ...FEATURES[type].defaults(), ...(f.params || {}) };
+}
+
+// ─── geometry helpers ───────────────────────────────────────────────────
+
+const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const mul = (a, k) => ({ x: a.x * k, y: a.y * k, z: a.z * k });
+const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+const cross = (a, b) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+const norm = (a) => { const l = Math.hypot(a.x, a.y, a.z) || 1; return mul(a, 1 / l); };
+const mirror = (p) => ({ x: p.x, y: -p.y, z: p.z });
+const pathLength = (pts) => pts.reduce((s, p, i) => (i ? s + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y, p.z - pts[i - 1].z) : 0), 0);
+
+/** The sharpest bend in plan along a path: radius from three points at a time. */
+export function tightestPlanBend(pts) {
+  let worst = { radius: Infinity, at: null };
+  for (let i = 1; i + 1 < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+    const ab = Math.hypot(b.x - a.x, b.y - a.y), bc = Math.hypot(c.x - b.x, c.y - b.y);
+    const ca = Math.hypot(a.x - c.x, a.y - c.y);
+    const area2 = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+    if (area2 < 1e-12) continue;
+    const r = (ab * bc * ca) / (2 * area2);
+    if (r < worst.radius) worst = { radius: r, at: b };
+  }
+  return worst;
+}
+
+// Cold-bending a strip of softwood: a radius of about 50 times its thickness is
+// a common rule of thumb; tighter wants thinner strips, or steam.
+export const BEND_RATIO = 50;
+
+/**
+ * A stick laid against the side: at each path point, the section's four
+ * corners, starting with the top corner on the planking and the bottom one.
+ * `inboard` false lays it outside the planking (an outwale).
+ */
+function stickRails(hq, path, W, H, inboard = true) {
+  return path.map((c) => {
+    const side = hq.sideAt(c.x, c.z - Math.min(H, 1) / 2);
+    const d = { x: 0, y: side.dy, z: side.dz };              // down the side
+    const n = { x: 0, y: side.dz, z: -side.dy };             // square to it, inboard
+    const into = inboard ? n : mul(n, -1);
+    const c1 = add(c, mul(d, H));
+    return [c, c1, add(c1, mul(into, W)), add(c, mul(into, W))];
+  });
+}
+
+/** The inboard direction in plan at a sheer point: square to the sheer. */
+function inboardInPlan(hq, x) {
+  const s = hq.sheerSlope(x);
+  const l = Math.hypot(1, s);
+  return { x: s / l, y: -1 / l, z: 0 };
+}
+
+/**
+ * A flat plate's outline put into its own plane: flat (u, v) for cutting and
+ * the same points on the boat. The plane is through `origin`, spanned by eu
+ * and ev; every point is projected onto it, and how far a point had to move
+ * is reported - a sheer that does not lie flat at the bow shows up there.
+ */
+function plate(points3d, origin, eu, ev) {
+  const n = norm(cross(eu, ev));
+  let off = 0;
+  const flat = [], target = [];
+  for (const p of points3d) {
+    const r = sub(p, origin);
+    off = Math.max(off, Math.abs(dot(r, n)));
+    const u = dot(r, eu), v = dot(r, ev);
+    flat.push({ u, v });
+    target.push(add(origin, add(mul(eu, u), mul(ev, v))));
+  }
+  return { flat, target, normal: n, offPlane: off };
+}
+
+const DOWN = { x: 0, y: 0, z: -1 };
+
+// ─── the features ───────────────────────────────────────────────────────
+
+function gunwales(hq, p, ctx, ends) {
+  const out = emptyResult();
+  const x0 = ends.aft, x1 = ends.fore;
+  for (const [key, inb, W, H] of [['inwale', true, p.inwaleW, p.inwaleH], ['outwale', false, p.outwaleW, p.outwaleH]]) {
+    if (!p[key]) continue;
+    const name = key === 'inwale' ? 'Inwale' : 'Outwale';
+    // The outwale runs the whole sheer, outside the planking; the inwale stops
+    // at the knees it butts into.
+    const [a, b] = inb ? [x0, x1] : [hq.xMin + 0.25, hq.xMax - 0.25];
+    let path = hq.sheerBetween(a, b, 2);
+    if (!inb) {
+      path = path.map((c) => {
+        const side = hq.sideAt(c.x, c.z - 0.5);
+        return add(c, mul({ x: 0, y: -side.dz, z: side.dy }, hq.plank));
+      });
+    }
+    const rails = stickRails(hq, path, W, H, inb);
+    const len = pathLength(path);
+    const bend = tightestPlanBend(path);
+    const strip = W / Math.max(1, p.layers);
+    for (const [side, f] of [['port', (q) => q], ['stbd', mirror]]) {
+      out.model.push({
+        id: `outfit-${key}-${side}`, kind: 'stick', outfit: true, feature: 'gunwales', step: 'gunwales',
+        name: `${name} (${side === 'port' ? 'port' : 'starboard'})`, side,
+        rails: rails.map((r) => r.map(f)),
+        contacts: inb ? rails.filter((_, i) => i % 3 === 0 && i > 0 && i < rails.length - 1).flatMap((r) => [r[0], r[1]]) : [],
+        notes: [`${p.layers} strips ${fmtIn(strip)} × ${fmtIn(H)}, ${fmtIn(len)} long`],
+        weight: { t: W, w: H, length: len },
+      });
+    }
+    out.stock.push({ name: `${name} strip`, t: strip, w: H, length: len + 2, qty: 2 * Math.max(1, p.layers),
+                     group: 'gunwales',
+                     note: `${p.layers} strips a side, glued up in place along the sheer` });
+    // Bent in plan across its thin dimension: one strip's thickness decides it.
+    if (bend.radius / strip < BEND_RATIO && Number.isFinite(bend.radius)) {
+      const need = Math.ceil(W / (bend.radius / BEND_RATIO));
+      out.findings.push({
+        check: 'bend', level: 'warn', size: strip - bend.radius / BEND_RATIO,
+        title: `The ${key} is bent tighter than ${fmtIn(strip)} strips like`,
+        text: `Its tightest bend in plan is a ${fmtIn(bend.radius)} radius, ${(bend.radius / strip).toFixed(0)} times `
+          + `the strip thickness. About ${BEND_RATIO}× is the usual limit for cold-bending softwood; `
+          + `${need} strips of ${fmtIn(W / need)} would take it.`,
+        at: bend.at, parts: [`outfit-${key}-port`, `outfit-${key}-stbd`],
+        data: { feature: 'gunwales', key: 'layers', value: need },
+      });
+    }
+  }
+  return out;
+}
+
+function breasthook(hq, p, ctx, W) {
+  const out = emptyResult();
+  const xa = hq.sheerWalk(p.arm * 1, 'fore');
+  const tip = hq.sheerAt(hq.xMax);
+  const A = hq.sheerAt(xa);
+  const along = hq.sheerBetween(xa, hq.xMax, 1.5);
+  const inb = inboardInPlan(hq, xa);
+  const Ain = add(A, mul(inb, W));
+  // The aft edge: a curve forward between the inwale ends, the classic hollow.
+  const depth = 0.35 * (hq.xMax - xa);
+  const arc = Array.from({ length: 11 }, (_, i) => {
+    const t = i / 10, y = Ain.y * (1 - 2 * t);
+    return { x: Ain.x + depth * (1 - (y / Ain.y) ** 2), y, z: Ain.z };
+  });
+  const stbd = along.slice().reverse().map(mirror);
+  // Port runs aft-to-forward to the stem, starboard back again; where the two
+  // meet on the centreline the point is there once, not twice.
+  if (Math.abs(stbd[0].y - along[along.length - 1].y) < 1e-6) stbd.shift();
+  const pts = [...along, ...stbd, mirror(Ain), ...arc.slice(1, -1).reverse(), Ain];
+  const M = { x: A.x, y: 0, z: A.z };
+  const eu = { x: 0, y: 1, z: 0 };
+  const ev = norm({ x: tip.x - M.x, y: 0, z: tip.z - M.z });
+  const pl = plate(pts, M, eu, ev);
+  const layers = Math.max(1, Math.round(p.thickness / ctx.ply));
+  out.sheet.push(sheetPart('outfit-breasthook', 'Breasthook', pl.flat, layers, ctx,
+    `glue up ${layers} layer${layers > 1 ? 's' : ''} of ${fmtIn(ctx.ply)} ply; inwales butt into the arm ends`));
+  out.model.push({
+    id: 'outfit-breasthook', kind: 'board', outfit: true, feature: 'breasthook', step: 'knees',
+    name: 'Breasthook', flat: pl.flat, target: pl.target, thickness: layers * ctx.ply, toward: DOWN, side: null,
+    contacts: along.filter((_, i) => i % 2 === 0),
+    notes: [`${layers} × ${fmtIn(ctx.ply)} ply`],
+  });
+  if (pl.offPlane > 0.125) {
+    out.findings.push({
+      check: 'outfit', level: 'note', size: pl.offPlane,
+      title: `The sheer is ${fmtIn(pl.offPlane)} out of flat across the breasthook`,
+      text: 'The sheer rises towards the stem, so a flat breasthook meets it on a slight twist. '
+        + 'Fit it a little proud and plane it down to the sheer.',
+      at: A, parts: ['outfit-breasthook'],
+    });
+  }
+  return { out, end: xa };
+}
+
+function quarterKnees(hq, p, ctx, W) {
+  const out = emptyResult();
+  if (!hq.aft) {
+    out.findings.push({ check: 'outfit', level: 'note', size: 0, title: 'No transom, so no quarter knees',
+      text: 'A double-ender has no transom corners; the inwales run to the sternpost instead.', at: hq.sheerAt(hq.xMin), parts: [] });
+    return { out, end: hq.xMin };
+  }
+  const T = hq.sheerAt(hq.xMin);
+  const xb = hq.sheerWalk(p.arm, 'aft');
+  const B = hq.sheerAt(xb);
+  const Bin = add(B, mul(inboardInPlan(hq, xb), W));
+  const C = { x: T.x, y: Math.max(0, T.y - p.arm), z: T.z };
+  // The inner edge hollowed in towards the corner, one smooth curve.
+  const ctl = add(T, mul(sub(mul(add(Bin, C), 0.5), T), 0.35));
+  const curve = Array.from({ length: 9 }, (_, i) => {
+    const t = i / 8, s = 1 - t;
+    return { x: s * s * Bin.x + 2 * s * t * ctl.x + t * t * C.x,
+             y: s * s * Bin.y + 2 * s * t * ctl.y + t * t * C.y, z: T.z };
+  });
+  const along = hq.sheerBetween(T.x, xb, 1.5);
+  const pts = [...along, ...curve];
+  // Plane through the corner and the two arm tips; points dropped onto it.
+  const eu = norm(sub(C, T));
+  const n0 = norm(cross(sub(B, T), sub(C, T)));
+  const n = n0.z < 0 ? mul(n0, -1) : n0;
+  const ev = norm(cross(n, eu));
+  const pl = plate(pts.map((q) => ({ ...q, z: T.z - (n.x * (q.x - T.x) + n.y * (q.y - T.y)) / n.z })), T, eu, ev);
+  const layers = Math.max(1, Math.round(p.thickness / ctx.ply));
+  out.sheet.push(sheetPart('outfit-quarter-knee', 'Quarter knee', pl.flat, 2 * layers, ctx,
+    `glue up ${layers} layer${layers > 1 ? 's' : ''} each; cut half face-down for starboard`));
+  for (const [side, f] of [['port', (q) => q], ['stbd', mirror]]) {
+    out.model.push({
+      id: `outfit-quarter-knee-${side}`, kind: 'board', outfit: true, feature: 'quarterKnees', step: 'knees',
+      name: `Quarter knee (${side === 'port' ? 'port' : 'starboard'})`, side,
+      flat: pl.flat, target: pl.target.map(f), thickness: layers * ctx.ply, toward: DOWN,
+      contacts: side === 'port' ? along.filter((_, i) => i % 2 === 0) : [],
+      notes: [`${layers} × ${fmtIn(ctx.ply)} ply`],
+    });
+  }
+  return { out, end: xb };
+}
+
+function thwarts(hq, p, ctx) {
+  const out = emptyResult();
+  const seats = (p.seats || []).map((s, i) => {
+    const x = Number.isFinite(s.x) ? s.x : (hq.xMin + hq.xMax) / 2;
+    const zTop = hq.keelAt(x) + s.height;
+    return { ...s, i, x, zTop, zBot: zTop - p.thick };
+  });
+  for (const s of seats) {
+    const id = `outfit-thwart-${s.i}`;
+    const sheer = hq.sheerAt(s.x);
+    const below = sheer.z - s.zTop;
+    if (below < 2) {
+      out.findings.push({
+        check: 'outfit', level: below < 0 ? 'error' : 'warn', size: Math.max(0, 2 - below),
+        title: below < 0 ? `${s.name} is above the sheer` : `${s.name} is only ${fmtIn(below)} below the sheer`,
+        text: `Its top is ${fmtIn(s.height)} above the inside of the keel. Lower it, or move it where the boat is deeper.`,
+        at: { x: s.x, y: 0, z: s.zTop }, parts: [id],
+      });
+    }
+    const xa = s.x - p.width / 2, xf = s.x + p.width / 2;
+    const ba = hq.breadthAt(xa, s.zBot), bf = hq.breadthAt(xf, s.zBot);
+    const ta = hq.breadthAt(xa, s.zTop), tf = hq.breadthAt(xf, s.zTop);
+    if ([ba, bf, ta, tf].some((v) => v == null)) {
+      out.findings.push({ check: 'outfit', level: 'error', size: 1, title: `${s.name} is outside the boat`,
+        text: 'At its position and height part of it is past the end of the hull. Move it inboard.',
+        at: { x: s.x, y: 0, z: s.zTop }, parts: [] });
+      continue;
+    }
+    const flat = [{ u: -ba, v: 0 }, { u: ba, v: 0 }, { u: bf, v: p.width }, { u: -bf, v: p.width }];
+    const bevel = (Math.atan2(((ta - ba) + (tf - bf)) / 2, p.thick) * 180) / Math.PI;
+    out.model.push({
+      id, kind: 'board', outfit: true, feature: 'thwarts', step: 'thwarts', name: s.name, side: null,
+      flat, target: flat.map((q) => ({ x: xa + q.v, y: q.u, z: s.zTop })), thickness: p.thick, toward: DOWN,
+      // Where its ends meet the planking, bevelled: bottom and top corners.
+      contacts: [{ x: xa, y: ba, z: s.zBot }, { x: xf, y: bf, z: s.zBot },
+                 { x: xa, y: ta, z: s.zTop }, { x: xf, y: tf, z: s.zTop }],
+      notes: [`top ${fmtIn(s.height)} above the keel`, `ends bevelled ${bevel.toFixed(0)}°`],
+      weight: { t: p.thick, w: p.width, length: 2 * Math.max(ta, tf) },
+    });
+    out.stock.push({ name: s.name, t: p.thick, w: p.width, length: 2 * Math.max(ta, tf), qty: 1, group: 'thwarts',
+      cut: { aft: 2 * ba, fore: 2 * bf, bevelDeg: bevel },
+      note: 'cut to the bottom-face lengths, ends bevelled so the top face is longer' });
+  }
+
+  if (p.riser && seats.length) {
+    const sorted = seats.slice().sort((a, b) => a.x - b.x);
+    const offs = sorted.map((s) => ({ x: s.x, o: hq.sheerAt(s.x).z - s.zBot }));
+    const offAt = (x) => {
+      if (x <= offs[0].x) return offs[0].o;
+      for (let i = 0; i + 1 < offs.length; i++) {
+        if (x <= offs[i + 1].x) return offs[i].o + ((x - offs[i].x) / (offs[i + 1].x - offs[i].x)) * (offs[i + 1].o - offs[i].o);
+      }
+      return offs[offs.length - 1].o;
+    };
+    // Parallel to the sheer, at the thwarts' undersides: the line a builder
+    // springs a batten to.
+    const x0 = Math.max(hq.xMin + 1, sorted[0].x - p.width / 2 - p.riserRun);
+    const x1 = Math.min(hq.xMax - 1, sorted[sorted.length - 1].x + p.width / 2 + p.riserRun);
+    const n = Math.max(2, Math.ceil((x1 - x0) / 2) + 1);
+    const path = [];
+    for (let i = 0; i < n; i++) {
+      const x = x0 + ((x1 - x0) * i) / (n - 1);
+      const z = hq.sheerAt(x).z - offAt(x);
+      const y = hq.breadthAt(x, z);
+      if (y != null) path.push({ x, y, z });
+    }
+    if (path.length >= 2) {
+      const rails = stickRails(hq, path, p.riserW, p.riserH, true);
+      const len = pathLength(path);
+      for (const [side, f] of [['port', (q) => q], ['stbd', mirror]]) {
+        out.model.push({
+          id: `outfit-riser-${side}`, kind: 'stick', outfit: true, feature: 'thwarts', step: 'risers',
+          name: `Riser (${side === 'port' ? 'port' : 'starboard'})`, side,
+          rails: rails.map((r) => r.map(f)),
+          contacts: side === 'port' ? rails.filter((_, i) => i % 3 === 0 && i > 0 && i < rails.length - 1).flatMap((r) => [r[0], r[1]]) : [],
+          notes: [`${fmtIn(p.riserW)} × ${fmtIn(p.riserH)}, ${fmtIn(len)} long`],
+          weight: { t: p.riserW, w: p.riserH, length: len },
+        });
+      }
+      out.stock.push({ name: 'Riser', t: p.riserW, w: p.riserH, length: len + 2, qty: 2, group: 'thwarts',
+                       note: 'one a side, top edge on the thwart undersides' });
+      const bend = tightestPlanBend(path);
+      if (bend.radius / p.riserW < BEND_RATIO) {
+        out.findings.push({ check: 'bend', level: 'warn', size: p.riserW - bend.radius / BEND_RATIO,
+          title: `The risers are bent tighter than ${fmtIn(p.riserW)} stock likes`,
+          text: `Tightest bend ${fmtIn(bend.radius)} radius; about ${BEND_RATIO}× the thickness is the usual limit. `
+            + 'Laminate them from two thinner strips.',
+          at: bend.at, parts: ['outfit-riser-port', 'outfit-riser-stbd'] });
+      }
+    }
+  }
+  return out;
+}
+
+// ─── the whole outfit ───────────────────────────────────────────────────
+
+function emptyResult() { return { sheet: [], stock: [], model: [], findings: [] }; }
+
+function sheetPart(id, name, flat, qty, ctx, note) {
+  const us = flat.map((q) => q.u), vs = flat.map((q) => q.v);
+  const minU = Math.min(...us), minV = Math.min(...vs);
+  return {
+    id, kind: 'outfit', name, qty,
+    outline: flat.map((q) => ({ u: q.u - minU, v: q.v - minV })),
+    length: Math.max(...us) - minU, width: Math.max(...vs) - minV,
+    note, marks: [],
+  };
+}
+
+const fmtIn = (v) => `${(Math.round(v * 16) / 16).toString()}″`;
+
+/**
+ * @param {object} project
+ * @param {Array} planked   the planking sections (mould line)
+ * @param {{scale, plankThickness, plankShown}} settings
+ * @returns {{sheet, stock, model, findings, features}}
+ */
+export function buildOutfit(project, planked, settings = {}) {
+  const on = (t) => featureParams(project, t);
+  const all = emptyResult();
+  const features = FEATURE_ORDER.filter((t) => on(t));
+  if (!features.length || !planked?.length) return { ...all, features };
+  const scale = settings.scale || 1;
+  const plankShown = settings.plankThickness > 0 ? settings.plankThickness : 0.25 * scale;
+  const hq = hullQuery(planked, { plankShown });
+  // Knees and the breasthook are glued up from the same ply as the planks, so
+  // they nest on the same sheets.
+  const ctx = { ply: settings.plankThickness > 0 ? settings.plankThickness : 0.25, scale };
+  const merge = (r) => { for (const k of Object.keys(all)) all[k].push(...r[k]); };
+
+  const g = on('gunwales');
+  const W = g && g.inwale ? g.inwaleW : 0;
+  const ends = { aft: hq.xMin + 0.25, fore: hq.sheerWhereBreadth(Math.max(1.5, 3 * (W || 0.75)), 'fore') ?? hq.xMax - 2 };
+  const bh = on('breasthook');
+  if (bh) { const r = breasthook(hq, bh, ctx, W); merge(r.out); ends.fore = r.end; }
+  const qk = on('quarterKnees');
+  if (qk) { const r = quarterKnees(hq, qk, ctx, W); merge(r.out); ends.aft = r.end; }
+  if (g) merge(gunwales(hq, g, ctx, ends));
+  const th = on('thwarts');
+  if (th) merge(thwarts(hq, th, ctx));
+  return { ...all, features, hq };
+}
