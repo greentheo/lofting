@@ -417,6 +417,35 @@ greyed out, and take it out of the package.
 three.js is vendored in `vendor/` (r170, MIT) so the app still works offline, and
 it is only loaded when the Build tab opens.
 
+### Will it float? (the Float tab)
+
+The hull's own sections, at the build scale and on the hull lines, integrated
+below a waterline: each section's immersed area is exact for its polygon, and
+the planking's fairing sections (every ~2% of the length) make the integration
+along the boat close. Level trim.
+
+For four conditions (hull only, with your crew and gear aboard, at capacity,
+and water at the sheer) it gives weight, draft, least freeboard, waterline
+length and beam, pounds per inch, the centre of buoyancy from station 0, KM,
+and the block and prismatic coefficients. Below that is a table of
+displacement against draft, an inch at a time.
+
+- **Hull weight** is estimated from the cut parts (plank and transom area ×
+  plywood thickness × density, plus the keel and stem) with 15% for glue,
+  fastenings and paint. Frames, gunwales and seats are not in the cut list
+  yet, so they are not in the weight. Type in a weighed figure when you have
+  one.
+- **Capacity** is the US Coast Guard capacity-plate rule: 3/10 of (maximum
+  displacement − boat weight) for oars or a motor of 2 hp or less (33 CFR
+  183.37), 1/5 for outboards (183.35). It is quoted as that rule; it certifies
+  nothing.
+- **Where the weight goes**: to float level, the load has to be centred over
+  the centre of buoyancy at the loaded waterline. The tab says where that is.
+
+See DESIGN-SPEC.md for where this is going: features (frames, gunwales,
+seats, buoyancy, rig) that carry their own weight, so the tab can give the
+whole boat's trim and stability.
+
 ### The transom
 
 A raked transom is **foreshortened in every view on the plan** — the body plan

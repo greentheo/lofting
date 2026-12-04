@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lofting — plan image to table of offsets</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-03.01.4ad5e240">
+<link rel="stylesheet" href="css/app.css?v=2026-12-03.01.41957268">
 </head>
 <body>
 
@@ -51,6 +51,7 @@
       <button data-tab="sections">CAD</button>
       <button data-tab="waste">Scale</button>
       <button data-tab="build">Build</button>
+      <button data-tab="float">Float</button>
     </nav>
 
     <!-- ── Setup ─────────────────────────────────────────────────────── -->
@@ -318,6 +319,43 @@
       <div class="note" id="sweep-caveat"></div>
     </div>
 
+    <!-- ── Float ─────────────────────────────────────────────────────── -->
+    <div class="tab" data-tab="float" hidden>
+      <h3>Will it float?</h3>
+      <p class="note">Worked from the hull lines at the build scale — the same sections the
+        moulds are cut from — by integrating each section's area below the water along the
+        boat. Level trim: where the weight sits fore and aft is given as the point it has to
+        be centred over, not guessed.</p>
+      <div class="group">
+        <div class="field row">
+          <label><span>Crew and gear (lb)</span><input type="number" id="in-hy-crew" min="0" step="10" value="200"></label>
+          <label><span>Hull weight (lb)</span><input type="number" id="in-hy-hull" min="0" step="1" placeholder="estimate"></label>
+        </div>
+        <div class="field row">
+          <label><span>Driven by</span>
+            <select id="in-hy-prop">
+              <option value="oars">oars, sail, or a motor of 2 hp or less</option>
+              <option value="outboard">an outboard over 2 hp</option>
+            </select></label>
+          <label><span>Water</span>
+            <select id="in-hy-water">
+              <option value="fresh">fresh</option>
+              <option value="salt">salt</option>
+            </select></label>
+        </div>
+        <div class="field row">
+          <label><span>Plywood, for the weight</span>
+            <select id="in-hy-ply">
+              <option value="30">okoume (light, ~30 lb/ft³)</option>
+              <option value="34">fir or hoop pine (~34 lb/ft³)</option>
+              <option value="42">meranti or sapele (~42 lb/ft³)</option>
+            </select></label>
+          <label><span>Plywood thickness</span><input type="text" id="in-hy-plyt" placeholder="plank thickness, or 1/4&quot;"></label>
+        </div>
+      </div>
+      <div id="hy-out"></div>
+    </div>
+
     <!-- ── Build ─────────────────────────────────────────────────────── -->
     <div class="tab" data-tab="build" hidden>
       <h3>Virtual build</h3>
@@ -380,38 +418,39 @@
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=2026-12-03.01.4ad5e240",
-    "./js/assembly.js": "./js/assembly.js?v=2026-12-03.01.4ad5e240",
-    "./js/backbone.js": "./js/backbone.js?v=2026-12-03.01.4ad5e240",
-    "./js/buildmodel.js": "./js/buildmodel.js?v=2026-12-03.01.4ad5e240",
-    "./js/cadexport.js": "./js/cadexport.js?v=2026-12-03.01.4ad5e240",
-    "./js/dxf.js": "./js/dxf.js?v=2026-12-03.01.4ad5e240",
-    "./js/fitcheck.js": "./js/fitcheck.js?v=2026-12-03.01.4ad5e240",
-    "./js/fixes.js": "./js/fixes.js?v=2026-12-03.01.4ad5e240",
-    "./js/fold.js": "./js/fold.js?v=2026-12-03.01.4ad5e240",
-    "./js/geom.js": "./js/geom.js?v=2026-12-03.01.4ad5e240",
-    "./js/guide.js": "./js/guide.js?v=2026-12-03.01.4ad5e240",
-    "./js/imaging.js": "./js/imaging.js?v=2026-12-03.01.4ad5e240",
-    "./js/labels.js": "./js/labels.js?v=2026-12-03.01.4ad5e240",
-    "./js/loftsheet.js": "./js/loftsheet.js?v=2026-12-03.01.4ad5e240",
-    "./js/model.js": "./js/model.js?v=2026-12-03.01.4ad5e240",
-    "./js/nesting.js": "./js/nesting.js?v=2026-12-03.01.4ad5e240",
-    "./js/offsets.js": "./js/offsets.js?v=2026-12-03.01.4ad5e240",
-    "./js/packages.js": "./js/packages.js?v=2026-12-03.01.4ad5e240",
-    "./js/pdf.js": "./js/pdf.js?v=2026-12-03.01.4ad5e240",
-    "./js/planking.js": "./js/planking.js?v=2026-12-03.01.4ad5e240",
-    "./js/scalesweep.js": "./js/scalesweep.js?v=2026-12-03.01.4ad5e240",
-    "./js/sections.js": "./js/sections.js?v=2026-12-03.01.4ad5e240",
-    "./js/setup.js": "./js/setup.js?v=2026-12-03.01.4ad5e240",
-    "./js/transom.js": "./js/transom.js?v=2026-12-03.01.4ad5e240",
-    "./js/units.js": "./js/units.js?v=2026-12-03.01.4ad5e240",
-    "./js/view.js": "./js/view.js?v=2026-12-03.01.4ad5e240",
-    "./js/viewer3d.js": "./js/viewer3d.js?v=2026-12-03.01.4ad5e240",
-    "three/addons/OrbitControls.js": "./vendor/OrbitControls.js?v=2026-12-03.01.4ad5e240",
-    "three": "./vendor/three.module.js?v=2026-12-03.01.4ad5e240"
+    "./js/app.js": "./js/app.js?v=2026-12-03.01.41957268",
+    "./js/assembly.js": "./js/assembly.js?v=2026-12-03.01.41957268",
+    "./js/backbone.js": "./js/backbone.js?v=2026-12-03.01.41957268",
+    "./js/buildmodel.js": "./js/buildmodel.js?v=2026-12-03.01.41957268",
+    "./js/cadexport.js": "./js/cadexport.js?v=2026-12-03.01.41957268",
+    "./js/dxf.js": "./js/dxf.js?v=2026-12-03.01.41957268",
+    "./js/fitcheck.js": "./js/fitcheck.js?v=2026-12-03.01.41957268",
+    "./js/fixes.js": "./js/fixes.js?v=2026-12-03.01.41957268",
+    "./js/fold.js": "./js/fold.js?v=2026-12-03.01.41957268",
+    "./js/geom.js": "./js/geom.js?v=2026-12-03.01.41957268",
+    "./js/guide.js": "./js/guide.js?v=2026-12-03.01.41957268",
+    "./js/hydro.js": "./js/hydro.js?v=2026-12-03.01.41957268",
+    "./js/imaging.js": "./js/imaging.js?v=2026-12-03.01.41957268",
+    "./js/labels.js": "./js/labels.js?v=2026-12-03.01.41957268",
+    "./js/loftsheet.js": "./js/loftsheet.js?v=2026-12-03.01.41957268",
+    "./js/model.js": "./js/model.js?v=2026-12-03.01.41957268",
+    "./js/nesting.js": "./js/nesting.js?v=2026-12-03.01.41957268",
+    "./js/offsets.js": "./js/offsets.js?v=2026-12-03.01.41957268",
+    "./js/packages.js": "./js/packages.js?v=2026-12-03.01.41957268",
+    "./js/pdf.js": "./js/pdf.js?v=2026-12-03.01.41957268",
+    "./js/planking.js": "./js/planking.js?v=2026-12-03.01.41957268",
+    "./js/scalesweep.js": "./js/scalesweep.js?v=2026-12-03.01.41957268",
+    "./js/sections.js": "./js/sections.js?v=2026-12-03.01.41957268",
+    "./js/setup.js": "./js/setup.js?v=2026-12-03.01.41957268",
+    "./js/transom.js": "./js/transom.js?v=2026-12-03.01.41957268",
+    "./js/units.js": "./js/units.js?v=2026-12-03.01.41957268",
+    "./js/view.js": "./js/view.js?v=2026-12-03.01.41957268",
+    "./js/viewer3d.js": "./js/viewer3d.js?v=2026-12-03.01.41957268",
+    "three/addons/OrbitControls.js": "./vendor/OrbitControls.js?v=2026-12-03.01.41957268",
+    "three": "./vendor/three.module.js?v=2026-12-03.01.41957268"
   }
 }
 </script>
-<script type="module" src="js/app.js?v=2026-12-03.01.4ad5e240"></script>
+<script type="module" src="js/app.js?v=2026-12-03.01.41957268"></script>
 </body>
 </html>

@@ -1,0 +1,291 @@
+// Hydrostatics: will it float, how deep, and how stiff.
+//
+// Everything here comes from the same half sections the moulds are cut from -
+// the hull LINES, outside of planking, at the build scale - so the numbers are
+// for the boat that will actually be built, not for the drawing.
+//
+// The method is the naval architect's oldest one: the area of each section
+// below a waterline, integrated along the length. Sections are polygons, so a
+// section's immersed area and its centroid are exact for the polygon; the
+// integration between sections is trapezoidal, which is exact for anything
+// that varies linearly between sections and close for a fair hull sampled
+// every couple of percent of its length (the planking sections are).
+//
+// Units: inches and pounds in, inches and pounds out. Level trim throughout:
+// where the load sits fore and aft decides the trim, and that is reported as
+// the centre the load has to be over (LCB) rather than guessed.
+
+import { plankedSections } from './cadexport.js';
+import { collectParts } from './cadexport.js';
+
+export const WATER = { fresh: 62.4, salt: 64.0 };        // lb per cubic foot
+const IN3_PER_FT3 = 1728;
+
+/**
+ * One half section below the plane z = T.
+ *
+ * @param {Array<{y,z}>} pts  keel (y = 0) up to the sheer
+ * @returns {{area, zc, b}}  half area, centroid height, half-breadth at T
+ */
+export function sectionBelow(pts, T) {
+  if (!pts || pts.length < 2) return { area: 0, zc: 0, b: 0 };
+  const top = pts[pts.length - 1];
+  // Closed across the deck to the centreline and down it to the keel.
+  const poly = [...pts.map((p) => ({ y: Math.abs(p.y), z: p.z })),
+                { y: 0, z: top.z }, { y: 0, z: pts[0].z }];
+  const clipped = clipBelow(poly, T);
+  let a = 0, mz = 0;
+  for (let i = 0; i < clipped.length; i++) {
+    const p = clipped[i], q = clipped[(i + 1) % clipped.length];
+    const cross = p.y * q.z - q.y * p.z;
+    a += cross;
+    mz += (p.z + q.z) * cross;
+  }
+  a /= 2;
+  const area = Math.abs(a);
+  const zc = area > 1e-12 ? mz / (6 * a) : T;
+  // Half-breadth at the waterline: the furthest crossing of the hull line.
+  let b = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const p = pts[i], q = pts[i + 1];
+    if ((p.z - T) * (q.z - T) <= 0 && Math.abs(q.z - p.z) > 1e-12) {
+      const t = (T - p.z) / (q.z - p.z);
+      b = Math.max(b, Math.abs(p.y + t * (q.y - p.y)));
+    } else if (Math.abs(p.z - T) < 1e-12) b = Math.max(b, Math.abs(p.y));
+  }
+  // A waterline over the sheer: the section is full and the deck is awash.
+  if (T > Math.max(...pts.map((p) => p.z))) b = Math.abs(top.y);
+  return { area, zc, b };
+}
+
+function clipBelow(poly, T) {
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length];
+    const pin = p.z <= T, qin = q.z <= T;
+    if (pin) out.push(p);
+    if (pin !== qin) {
+      const t = (T - p.z) / (q.z - p.z);
+      out.push({ y: p.y + t * (q.y - p.y), z: T });
+    }
+  }
+  return out;
+}
+
+/**
+ * Where an end section sits along the boat at a given height. The transom and
+ * the stem rake, so the end of the waterline is not the end of the boat.
+ */
+function endX(section, z) {
+  const P = section.points.filter((p) => Number.isFinite(p.x)).slice().sort((a, b) => a.z - b.z);
+  if (!P.length) return section.x;
+  if (z <= P[0].z) return P[0].x;
+  for (let i = 0; i + 1 < P.length; i++) {
+    if (z >= P[i].z && z <= P[i + 1].z) {
+      const t = P[i + 1].z - P[i].z < 1e-12 ? 0 : (z - P[i].z) / (P[i + 1].z - P[i].z);
+      return P[i].x + t * (P[i + 1].x - P[i].x);
+    }
+  }
+  return P[P.length - 1].x;
+}
+
+/**
+ * The hydrostatics at one waterline.
+ *
+ * @param {Array<{x, points, end?}>} sections  half sections, any order
+ * @param {number} T  waterline height, same datum as the sections' z
+ * @param {{water?: 'fresh'|'salt'}} opts
+ */
+export function hydrostatics(sections, T, opts = {}) {
+  const rho = WATER[opts.water || 'fresh'];
+  // An end section stands at the end of the WATERLINE, at this height: the
+  // immersed part of a raked transom is forward of its head.
+  const rows = sections.map((s) => {
+    const r = sectionBelow(s.points, T);
+    const x = s.end ? endX(s, Math.min(T, (Math.min(...s.points.map((p) => p.z)) + T) / 2)) : s.x;
+    return { x, A: 2 * r.area, zc: r.zc, b: r.b, end: s.end };
+  }).sort((a, b) => a.x - b.x);
+
+  let V = 0, Mx = 0, Mz = 0, Awp = 0, Mwp = 0, IT = 0, Amax = 0;
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const p = rows[i], q = rows[i + 1];
+    const dx = q.x - p.x;
+    if (dx <= 0) continue;
+    V += ((p.A + q.A) / 2) * dx;
+    Mx += ((p.A * p.x + q.A * q.x) / 2) * dx;
+    Mz += ((p.A * p.zc + q.A * q.zc) / 2) * dx;
+    Awp += (p.b + q.b) * dx;                                   // (2b_p + 2b_q)/2
+    Mwp += (p.b * p.x + q.b * q.x) * dx;
+    IT += (((2 / 3) * p.b ** 3 + (2 / 3) * q.b ** 3) / 2) * dx;
+  }
+  for (const r of rows) Amax = Math.max(Amax, r.A);
+  const wet = rows.filter((r) => r.b > 1e-9 || r.A > 1e-9);
+  const keel = Math.min(...sections.flatMap((s) => s.points.map((p) => p.z)));
+  const Lwl = wet.length ? endOfWater(rows, sections, T, 'fore') - endOfWater(rows, sections, T, 'aft') : 0;
+  const Bwl = 2 * Math.max(0, ...rows.map((r) => r.b));
+  const draft = Math.max(0, T - keel);
+
+  return {
+    T, draft, volume: V,
+    displacement: (V / IN3_PER_FT3) * rho,                     // lb
+    lcb: V > 0 ? Mx / V : null,
+    kb: V > 0 ? Mz / V - keel : null,                          // above the keel
+    waterplane: Awp,
+    lcf: Awp > 0 ? Mwp / Awp : null,
+    // Pounds to sink it one more inch: the waterplane is that inch's volume.
+    perInch: (Awp / IN3_PER_FT3) * rho,
+    bm: V > 0 ? IT / V : null,
+    km: V > 0 ? Mz / V - keel + IT / V : null,
+    Lwl, Bwl,
+    cb: Lwl > 0 && Bwl > 0 && draft > 0 ? V / (Lwl * Bwl * draft) : null,
+    cp: Lwl > 0 && Amax > 0 ? V / (Lwl * Amax) : null,
+    maxSection: Amax,
+  };
+}
+
+function endOfWater(rows, sections, T, which) {
+  const end = sections.find((s) => s.end === which);
+  if (end) {
+    const zs = end.points.map((p) => p.z);
+    if (T >= Math.min(...zs)) return endX(end, Math.min(T, Math.max(...zs)));
+  }
+  const wet = rows.filter((r) => r.b > 1e-9);
+  if (!wet.length) return 0;
+  return which === 'fore' ? wet[wet.length - 1].x : wet[0].x;
+}
+
+/**
+ * The lowest the water can come before it comes aboard: the lowest point of
+ * the sheer, and where it is.
+ */
+export function lowestSheer(sections) {
+  let best = null;
+  for (const s of sections) {
+    const top = s.points[s.points.length - 1];
+    if (top && (!best || top.z < best.z)) best = { z: top.z, x: Number.isFinite(top.x) ? top.x : s.x };
+  }
+  return best;
+}
+
+/**
+ * The waterline at which the boat displaces `weight` pounds, level.
+ * @returns {null | {T, swamped, ...hydrostatics}}
+ */
+export function floatAt(sections, weight, opts = {}) {
+  if (!sections.length || !(weight > 0)) return null;
+  const keel = Math.min(...sections.flatMap((s) => s.points.map((p) => p.z)));
+  const sheer = lowestSheer(sections);
+  const full = hydrostatics(sections, sheer.z, opts);
+  if (full.displacement < weight) return { ...full, swamped: true, freeboard: 0 };
+  let lo = keel, hi = sheer.z;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (hydrostatics(sections, mid, opts).displacement < weight) lo = mid; else hi = mid;
+  }
+  const h = hydrostatics(sections, (lo + hi) / 2, opts);
+  return { ...h, swamped: false, freeboard: sheer.z - h.T, sheerAt: sheer };
+}
+
+/**
+ * The project's hull, as hydrostatics wants it: the planking sections -
+ * transom, stations, the fairing sections between, and the stem - on the
+ * hull lines (no plank offset), at the build scale.
+ */
+export function hullSections(project, settings = {}) {
+  const s = { ...settings, plankThickness: 0, mirror: false };
+  return plankedSections(project, s)
+    .filter((q) => q.points.length >= 2)
+    .map((q) => ({
+      x: q.x,
+      end: q.station === 'TRANSOM' ? 'aft' : q.station === 'STEM' ? 'fore' : null,
+      points: q.points.map((p) => ({ x: p.x, y: Math.abs(p.y), z: p.z })),
+    }));
+}
+
+/** Plane area of a cut outline. */
+function outlineArea(pts) {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    a += p.u * q.v - q.u * p.v;
+  }
+  return Math.abs(a) / 2;
+}
+
+/**
+ * What the bare hull weighs, from the parts it is cut from. An estimate, and
+ * it says what it leaves out: frames, inwales, seats and the rest are not in
+ * the cut list yet, so they are not in the weight.
+ *
+ * @param {{plyThickness, plyDensity, timberDensity, allowance}} opts
+ *   densities in lb/ft^3; allowance is the fraction added for glue, fastenings
+ *   and paint.
+ */
+export function hullWeight(project, settings = {}, opts = {}) {
+  const { plyDensity = 34, timberDensity = 40, allowance = 0.15 } = opts;
+  const scale = settings.scale || 1;
+  const ply = opts.plyThickness > 0 ? opts.plyThickness
+    : settings.plankThickness > 0 ? settings.plankThickness : 0.25;
+  const { parts } = collectParts(project, { ...settings, mirror: false });
+  const siding = Math.max(0.15, (settings.backboneThickness ?? 0.75) * scale * 1.5);
+  const lines = [];
+  let shell = 0, timber = 0;
+  for (const p of parts) {
+    const area = outlineArea(p.outline || []) * (p.qty || 1);
+    if (!area) continue;
+    if (p.kind === 'panel' || p.kind === 'transom') {
+      shell += area;
+    } else if (p.kind === 'backbone' || p.kind === 'structure') {
+      timber += area;
+    }
+  }
+  const shellLb = ((shell * ply) / IN3_PER_FT3) * plyDensity;
+  const timberLb = ((timber * siding) / IN3_PER_FT3) * timberDensity;
+  const bare = shellLb + timberLb;
+  lines.push({ what: 'planking and transom', area: shell, thickness: ply, lb: shellLb });
+  lines.push({ what: 'keel, stem and outer keel', area: timber, thickness: siding, lb: timberLb });
+  return { shellLb, timberLb, bare, total: bare * (1 + allowance), allowance, ply, lines };
+}
+
+/**
+ * Everything the Float tab shows, worked out once.
+ *
+ * @param {{crew, hull, water, plyThickness, plyDensity, timberDensity}} opts
+ *   crew  pounds of people and gear; hull  pounds, or left out to estimate it
+ */
+export function hydroReport(project, settings = {}, opts = {}) {
+  const sections = hullSections(project, settings);
+  if (sections.length < 3) return { ready: false, sections };
+  const water = opts.water || 'fresh';
+  const weight = hullWeight(project, settings, opts);
+  const hull = opts.hull > 0 ? opts.hull : weight.total;
+  const crew = opts.crew >= 0 ? opts.crew : 200;
+  const keel = Math.min(...sections.flatMap((s) => s.points.map((p) => p.z)));
+  const sheer = lowestSheer(sections);
+  const light = floatAt(sections, hull, { water });
+  const loaded = floatAt(sections, hull + crew, { water });
+  // How much it may carry: the US Coast Guard's capacity-plate rule for small
+  // monohulls (33 CFR 183.37 for oars and motors of 2 hp or less, 183.35 for
+  // outboards) - a fraction of what it displaces floating level with the
+  // water at the lowest point it can come aboard, less the boat's own weight.
+  // Quoted as that rule; nothing here certifies a boat.
+  const depth = sheer.z - keel;
+  const full = hydrostatics(sections, sheer.z, { water });
+  const outboard = opts.propulsion === 'outboard';
+  const fraction = outboard ? 1 / 5 : 3 / 10;
+  const capacity = Math.max(0, fraction * (full.displacement - hull));
+  const atCapacity = capacity > 0 ? floatAt(sections, hull + capacity, { water }) : null;
+  // Displacement against draft, an inch (or a tenth of the depth) at a time.
+  const step = depth > 30 ? Math.ceil(depth / 15) : 1;
+  const curve = [];
+  for (let d = step; keel + d <= sheer.z + 1e-9; d += step) {
+    const h = hydrostatics(sections, keel + d, { water });
+    curve.push({ draft: d, displacement: h.displacement, perInch: h.perInch, lcb: h.lcb, km: h.km });
+  }
+  return {
+    ready: true, sections, water, keel, sheer, depth, weight, hull, crew,
+    light, loaded, full, curve,
+    capacity: { pounds: capacity, fraction, rule: outboard ? '33 CFR 183.35' : '33 CFR 183.37',
+                at: atCapacity },
+  };
+}

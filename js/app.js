@@ -19,6 +19,7 @@ import { buildModel, settingsFrom } from './buildmodel.js';
 import { fitCheck } from './fitcheck.js';
 import { fixesFor, trialFix, findingKey, pinWhere } from './fixes.js';
 import { stationLabel } from './setup.js';
+import { hydroReport } from './hydro.js';
 import { norm, sub, dist, add, mul, dot, controlTangents } from './geom.js';
 
 // Bumped when the app changes. Shown on the Guide tab: browsers cache ES modules
@@ -1132,6 +1133,7 @@ function cadOptions() {
 }
 
 function refreshSections() {
+  renderFloat();
   const opts = cadOptions();
   const { sections, warnings } = prepareSections(S.project, opts);
   drawBodyPlan($('#body-plan'), sections);
@@ -2075,6 +2077,128 @@ function renderGuide() {
   }
 }
 
+// ─── float ────────────────────────────────────────────────────────────────
+// Hydrostatics, from the hull lines at the build scale. See hydro.js.
+
+function hydroSettings() {
+  return { crew: 200, hull: null, propulsion: 'oars', water: 'fresh', plyDensity: 30, plyThickness: null,
+           ...(S.project.output.hydro || {}) };
+}
+
+function setHydro(key, value) {
+  S.project.output.hydro = { ...hydroSettings(), [key]: value };
+  scheduleSave(); renderFloat();
+}
+
+$('#in-hy-crew').addEventListener('change', (e) => setHydro('crew', Math.max(0, Number(e.target.value) || 0)));
+$('#in-hy-hull').addEventListener('change', (e) => {
+  const v = Number(e.target.value);
+  setHydro('hull', e.target.value !== '' && v > 0 ? v : null);
+});
+$('#in-hy-prop').addEventListener('change', (e) => setHydro('propulsion', e.target.value));
+$('#in-hy-water').addEventListener('change', (e) => setHydro('water', e.target.value));
+$('#in-hy-ply').addEventListener('change', (e) => setHydro('plyDensity', Number(e.target.value) || 30));
+$('#in-hy-plyt').addEventListener('change', (e) => {
+  const v = parseLength(e.target.value);
+  setHydro('plyThickness', Number.isFinite(v) && v > 0 ? v : null);
+  e.target.value = S.project.output.hydro.plyThickness ? formatLength(S.project.output.hydro.plyThickness, 'fie') : '';
+});
+
+function renderFloat() {
+  const host = $('#hy-out');
+  if (!host || $('.tab[data-tab="float"]').hidden) return;
+  host.textContent = '';
+  const h = hydroSettings();
+  let r;
+  try {
+    r = hydroReport(S.project, settingsFrom(S.project), {
+      crew: h.crew, hull: h.hull, propulsion: h.propulsion, water: h.water,
+      plyDensity: h.plyDensity, plyThickness: h.plyThickness,
+    });
+  } catch (err) {
+    host.append(el('p', { class: 'note warn', text: `Could not work it out: ${err.message}` }));
+    return;
+  }
+  if (!r.ready) {
+    host.append(el('p', { class: 'note', text: 'Trace the sheer, the keel and at least one more line in both '
+      + 'views, with stations, and this fills in.' }));
+    return;
+  }
+  const unit = S.project.output.unitMode;
+  const L = (v) => (Number.isFinite(v) ? formatLength(v, unit) : '—');
+  const lb = (v) => (Number.isFinite(v) ? `${Math.round(v).toLocaleString()} lb (${Math.round(v * 0.4536)} kg)` : '—');
+  const fromStn0 = (x) => {
+    const s0 = (S.project.stations[0]?.x ?? 0) * (S.project.output.scale || 1);
+    return Number.isFinite(x) ? `${L(Math.abs(x - s0))} ${x >= s0 ? 'forward of' : 'aft of'} `
+      + `${stationLabel(S.project.stations[0]?.name ?? '0')}` : '—';
+  };
+
+  // ── the weight ──
+  const w = r.weight;
+  host.append(el('h4', { text: 'What it weighs' }),
+    el('p', { class: 'note', text: (h.hull > 0
+      ? `Hull weight set to ${lb(r.hull)}. The estimate from the cut parts would be ${lb(w.total)}.`
+      : `Bare hull about ${lb(w.total)}: planking and transom ${Math.round(w.shellLb)} lb `
+        + `(${L(w.ply)} ply), keel and stem ${Math.round(w.timberLb)} lb, plus `
+        + `${Math.round(w.allowance * 100)}% for glue, fastenings and paint.`)
+      + ' Not counted yet: frames, inwales, gunwales, thwarts, buoyancy, spars — none of them are in the '
+      + 'cut list yet. Weigh the real hull and type it in when you can.' }));
+
+  // ── conditions ──
+  const cols = [
+    ['Hull only', r.light],
+    [`With ${Math.round(r.crew)} lb aboard`, r.loaded],
+    [`At capacity`, r.capacity.at],
+    ['Water at the sheer', { ...r.full, freeboard: 0 }],
+  ];
+  const rows = [
+    ['Weight', (c) => lb(c.displacement)],
+    ['Draft', (c) => (c.swamped ? 'swamped' : L(c.draft))],
+    ['Least freeboard', (c) => (c.swamped ? '—' : L(c.freeboard))],
+    ['Waterline length', (c) => L(c.Lwl)],
+    ['Waterline beam', (c) => L(c.Bwl)],
+    ['Pounds per inch', (c) => (Number.isFinite(c.perInch) ? `${Math.round(c.perInch)} lb` : '—')],
+    ['Centre of buoyancy', (c) => fromStn0(c.lcb)],
+    ['KM above keel', (c) => L(c.km)],
+    ['Block / prismatic', (c) => (c.cb != null ? `${c.cb.toFixed(2)} / ${c.cp.toFixed(2)}` : '—')],
+  ];
+  const table = el('table');
+  table.append(el('tr', {}, el('th', { text: '' }), ...cols.map(([t]) => el('th', { text: t }))));
+  for (const [name, f] of rows) {
+    table.append(el('tr', {}, el('td', { text: name }),
+      ...cols.map(([, c]) => el('td', { text: c ? f(c) : '—' }))));
+  }
+  host.append(el('h4', { text: 'Floating' }), el('div', { class: 'tablewrap' }, table));
+
+  const cap = r.capacity;
+  const sheerStn = r.sheer ? fromStn0(r.sheer.x) : '';
+  host.append(el('p', { class: 'note', text:
+    `Capacity about ${lb(cap.pounds)}: the US Coast Guard capacity-plate rule (${cap.rule}) is `
+    + `${cap.fraction === 0.3 ? '3/10' : '1/5'} of what the boat displaces floating level with the water `
+    + `at the lowest point it can come aboard (${lb(r.full.displacement)}, the sheer ${sheerStn}), less `
+    + `its own weight. A rule of thumb for loading, quoted as one: it certifies nothing, and sailboats `
+    + `are outside that rule anyway.` }));
+  if (r.loaded?.swamped) {
+    host.append(el('p', { class: 'note warn', text: `With ${Math.round(r.crew)} lb aboard the water comes over the sheer.` }));
+  } else if (r.loaded) {
+    host.append(el('p', { class: 'note', text:
+      `To float level with ${Math.round(r.crew)} lb aboard, the weight has to be centred `
+      + `${fromStn0(r.loaded.lcb)}. That is where a lone rower's seat wants to be, or the middle of the `
+      + `crew. KM is how high above the keel the centre of all the weight can rise before the boat `
+      + `goes unstable; keep it well below — people sitting low is what keeps a small boat upright.` }));
+  }
+
+  // ── the curve ──
+  const curve = el('table');
+  curve.append(el('tr', {}, ...['Draft', 'Displaces', 'Per inch more', 'Centre of buoyancy']
+    .map((t) => el('th', { text: t }))));
+  for (const c of r.curve) {
+    curve.append(el('tr', {}, el('td', { text: L(c.draft) }), el('td', { text: lb(c.displacement) }),
+      el('td', { text: `${Math.round(c.perInch)} lb` }), el('td', { text: fromStn0(c.lcb) })));
+  }
+  host.append(el('h4', { text: 'Displacement against draft' }), el('div', { class: 'tablewrap' }, curve));
+}
+
 // ─── panel plumbing ───────────────────────────────────────────────────────
 $('#tabs').addEventListener('click', (e) => {
   const b = e.target.closest('button');
@@ -2084,6 +2208,7 @@ $('#tabs').addEventListener('click', (e) => {
   if (b.dataset.tab === 'guide') renderGuide();
   if (b.dataset.tab === 'table') refreshTable();
   if (b.dataset.tab === 'sections') refreshSections();
+  if (b.dataset.tab === 'float') renderFloat();
   if (b.dataset.tab === 'build') openBuild(); else closeBuild();
 });
 
@@ -2192,6 +2317,15 @@ function refreshAll() {
   $('#in-lap').value = formatLength(S.project.output.lap || 0, 'fie');
   $('#in-lapedge').value = S.project.output.lapEdge || 'upper';
   $('#in-stagger').checked = !!S.project.output.staggerJoins;
+  {
+    const h = hydroSettings();
+    $('#in-hy-crew').value = h.crew;
+    $('#in-hy-hull').value = h.hull > 0 ? h.hull : '';
+    $('#in-hy-prop').value = h.propulsion;
+    $('#in-hy-water').value = h.water;
+    $('#in-hy-ply').value = String(h.plyDensity);
+    $('#in-hy-plyt').value = h.plyThickness > 0 ? formatLength(h.plyThickness, 'fie') : '';
+  }
   $('#in-sheetlen').value = formatLength(S.project.output.sheetLength || 96, 'fie');
   $('#in-sheetwid').value = formatLength(S.project.output.sheetWidth || 48, 'fie');
   $('#in-rotations').value = String(S.project.output.rotations ?? 4);
