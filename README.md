@@ -377,6 +377,34 @@ FIT` at the top of the list, then `FIT CHECK` and `BUILD NOTE`. The PDF now has 
 ones. Twist, butt joins and oversize panels aren't repeated there, because the
 planking and the nest already report them.
 
+**Fixing what it finds.** Where a setting would fix a finding, the finding has a
+**Try** button. Try builds the boat again, on a copy, with the change made, and
+checks it. If the problem has gone and nothing new has turned up, the change is
+kept, with an **Undo**. If not, it says what happened: still there, or smaller but
+still there, or what it would bring in its place. It also says what the change
+costs in sheets, plank pieces and moulds. You can still apply it anyway.
+
+| finding | fix tried |
+|---|---|
+| planks stop off the centreline at the stem | move the half-breadth datum by the offset (from where every plan line stops, or from the gap itself) |
+| a mould past a raked transom or stem | leave that mould out (it is switched off in Parts, so not cut and not stood up) |
+| a lap wider than the plank under it | narrow the lap to ¾ of that plank's width |
+| butt joins lined up | stagger them even where that costs a piece |
+| a plank twisting in a bay | add a station halfway across it (one more mould) |
+| a section bulging past the plank | one more strake in that region |
+
+A fix that loses the planks altogether is refused, even though every finding goes
+with them. Findings that come from the tracing are not guessed at. Their button
+opens the line to retrace in the Curves tab, with a ring round the place. Findings
+that are the program's own two calculations disagreeing say so.
+
+**Your own notes.** **Pin a note** and click the boat where you saw something.
+The note is saved with the project and drawn on the boat as a numbered pin. It
+leads the findings list, appears in the Guide, and goes first in the package's
+warnings and on the PDF's "Before you cut" page, with where it is: "1-1-6 aft of
+station 3, port, on Panel 2nd lap-B". Mark a note **Done** to keep it on the boat,
+greyed out, and take it out of the package.
+
 three.js is vendored in `vendor/` (r170, MIT) so the app still works offline, and
 it is only loaded when the Build tab opens.
 

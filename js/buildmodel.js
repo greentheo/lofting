@@ -62,6 +62,7 @@ export function settingsFrom(project) {
     rotations: o.rotations ?? 4,
     backboneThickness: o.backboneThickness ?? 0.75,
     setupHeight: Number.isFinite(o.setupHeight) ? o.setupHeight : undefined,
+    staggerJoins: !!o.staggerJoins,
   };
 }
 
@@ -112,9 +113,11 @@ export function buildModel(project, opts = {}) {
   // ── the moulds ───────────────────────────────────────────────────────
   const rows = new Map(setup.rows.map((r) => [String(r.station), r]));
   const moldThickness = Math.max(0.1, 0.75 * scale);
+  // A mould switched off in the Parts list is not cut, so it is not stood up.
+  const off = new Set(project.output.partsOff || []);
   for (const s of stations) {
     const pts = s.points;
-    if (pts.length < 2) continue;
+    if (pts.length < 2 || off.has(`mold-${slug(s.station)}`)) continue;
     const topV = Math.max(...pts.map((p) => p.z));
     const last = pts[pts.length - 1];
     const right = pts.map((p) => ({ u: p.y, v: p.z }));

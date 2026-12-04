@@ -9,6 +9,7 @@
 import { waterlineHeight, curvePlane, centrelineDrift } from './sections.js';
 import { buildTable } from './offsets.js';
 import { checkProject } from './fitcheck.js';
+import { pinNotes } from './fixes.js';
 import { settingsFrom } from './buildmodel.js';
 import { formatLength } from './units.js';
 
@@ -175,9 +176,10 @@ export function buildGuide(project, opts = {}) {
       { fmt: (v) => formatLength(v, project.output.unitMode) });
   const errs = fit.findings.filter((f) => f.level === 'error');
   const warns = fit.findings.filter((f) => f.level === 'warn');
+  const pins = pinNotes(project);
   steps.push({
     id: 'build', title: 'Build it on screen', tab: 'build',
-    state: !fit.ready ? 'optional' : errs.length ? 'warn' : 'done',
+    state: !fit.ready ? 'optional' : errs.length || pins.length ? 'warn' : 'done',
     detail: !fit.ready
       ? 'Once the hull is traced, the Build tab puts every cut part together in 3D and measures '
         + 'where they fail to meet.'
@@ -185,11 +187,13 @@ export function buildGuide(project, opts = {}) {
         ? `${errs.length ? `${errs.length} will not fit as cut` : 'Everything fits'}`
           + `${warns.length ? `, ${warns.length} worth changing` : ''}. Open the Build tab to see each one on the boat.`
         : 'Every piece meets: transom, stem, moulds, backbone and laps agree with the planks.',
-    items: fit.findings.map((f) => ({
+    items: [...pins.map((n) => ({
+      label: `Your note ${n.n}: ${n.note}`, detail: n.where, state: 'warn', need: 'note',
+    })), ...fit.findings.map((f) => ({
       label: f.title, detail: f.text,
       state: f.level === 'note' ? 'optional' : 'warn',
       need: f.level === 'note' ? 'optional' : 'note',
-    })),
+    }))],
   });
 
   steps.push({

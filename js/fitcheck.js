@@ -319,7 +319,7 @@ function checkMouldsInside(model, say, fmt, tol) {
     }
     if (!out.length) continue;
     const w = out.reduce((a, b) => (b.worst > a.worst ? b : a));
-    say({ check: 'ends', level: 'warn', size: w.worst,
+    say({ check: 'ends', level: 'warn', size: w.worst, data: { moulds: out.map((o) => o.m.id), end: word },
       title: `${out.map((o) => o.m.label).join(', ')} ${out.length > 1 ? 'stand' : 'stands'} up to ${fmt(w.worst)} `
         + `${sign < 0 ? 'aft' : 'forward'} of the ${word}`,
       text: `The ${word} rakes, so part of ${out.length > 1 ? 'these moulds' : 'this mould'} is outside the boat - `
@@ -489,6 +489,7 @@ function checkLaps(model, say, fmt, tol) {
     const w = narrow.reduce((a, b) => (b.girth < a.girth ? b : a));
     const ids = [...piecesAt(model, lower.name, w.i), ...piecesAt(model, upper.name, w.i)];
     say({ check: 'laps', level: 'error', size: lap - w.girth,
+      data: { lap, girth: w.girth },
       title: `The lap is wider than the "${host.name}" plank ${w.where.startsWith('between') ? '' : 'at '}${w.where}`,
       text: `The lap between ${pair} is ${fmt(lap)}, but ${[...new Set(narrow.map((q) => q.where))].join(', ')} `
         + `the "${host.name}" plank is only ${fmt(w.girth)} wide on the hull, so the lap runs out past `
@@ -522,6 +523,7 @@ function checkGirth(model, say, fmt) {
     if (!worst) continue;
     const a = s.edges[0][worst.i], b = s.edges[1][worst.i];
     say({ check: 'girth', level: 'warn', size: worst.short,
+      data: { strake: s.name, region: s.region },
       title: `The "${s.name}" plank comes out ${fmt(worst.short)} narrow ${planking.real?.[worst.i] === false ? '' : 'at '}${rungWhere(planking, worst.i)}`,
       text: `The section curves between this plank's two landings, so the mould is ${fmt(worst.short)} `
         + `longer around than the straight panel spans. Laid on, the plank stops short of its `
@@ -545,6 +547,7 @@ function checkDistortion(model, say, fmt) {
     const a = s.edges[0][i], b = s.edges[1][i - 1];
     say({ check: 'twist', level: 'warn', size: bays[worst],
       title: `The "${s.name}" plank twists ${fmt(bays[worst])} between ${names[realAround(planking.real, i - 1)[0]]} and ${names[realAround(planking.real, i)[1]]}`,
+      data: { strake: s.name, from: names[realAround(planking.real, i - 1)[0]], to: names[realAround(planking.real, i)[1]] },
       text: `Flat plywood cannot take this bay's shape exactly: the panel's diagonal comes out `
         + `${fmt(bays[worst])} different from the hull's. Paper will crease or buckle here; ply will `
         + `need edge-setting. A station in this bay, or a narrower strake, fixes it.`,

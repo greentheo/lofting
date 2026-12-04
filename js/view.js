@@ -219,6 +219,17 @@ export function render(ctx, s) {
     ctx.arc(p[0], p[1], 7, 0, Math.PI * 2);
     ctx.stroke();
   }
+  // Where the Build tab sent you to look: a ring round the place to retrace.
+  if (s.retraceAt) {
+    const p = vp.toScreen(s.retraceAt);
+    ctx.strokeStyle = '#2ee6a6';
+    ctx.lineWidth = px(2);
+    for (const r of [14, 22]) {
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
 
   ctx.restore();
 }

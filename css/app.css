@@ -255,4 +255,25 @@ input.needs::placeholder { color: var(--warn); opacity: .75; }
   margin-right: 6px; }
 .finding .d { color: var(--dim); font-size: 12px; margin-top: 3px; }
 .finding.ok { border-left-color: var(--ok); cursor: default; }
+.finding.pin { border-left-color: #2ee6a6; }
+.finding.pin.done { opacity: .55; }
+.finding.pin.done b { text-decoration: line-through; }
+.finding .fixes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.finding .fixes .btn { font-size: 11px; padding: 3px 8px; }
+.finding .fixes .why { flex-basis: 100%; color: var(--dim); font-size: 11px; }
+.finding .trial { margin-top: 6px; padding: 6px 8px; border-radius: var(--radius);
+  background: rgba(255,255,255,.04); font-size: 12px; cursor: default; }
+.finding .trial.ok { border-left: 2px solid var(--ok); }
+.finding .trial.no { border-left: 2px solid var(--warn); }
+.finding .trial ul { margin: 4px 0 0 16px; padding: 0; }
+.build-pinbar { display: flex; align-items: center; gap: 8px; margin: 6px 0 8px; }
+.build-pinbar .btn { white-space: nowrap; }
+.build-pinbar .btn.on { border-color: #2ee6a6; color: #2ee6a6; }
+.pin-form { border: 1px solid #2ee6a6; border-radius: var(--radius); padding: 8px; margin-bottom: 8px; }
+.pin-form textarea { width: 100%; box-sizing: border-box; margin: 6px 0; resize: vertical;
+  background: var(--panel2, #11151c); color: inherit; border: 1px solid var(--line); border-radius: var(--radius);
+  font: inherit; padding: 6px; }
+.fixed-banner { border: 1px solid var(--ok); border-radius: var(--radius); padding: 8px; margin-bottom: 8px;
+  font-size: 12px; display: flex; gap: 8px; align-items: flex-start; }
+.fixed-banner .grow { flex: 1; }
 #build-part { width: 100%; height: 170px; background: var(--panel-2); border-radius: var(--radius); }

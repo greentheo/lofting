@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lofting — plan image to table of offsets</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-03.01.0aa38065">
+<link rel="stylesheet" href="css/app.css?v=2026-12-03.01.d7c8cc7f">
 </head>
 <body>
 
@@ -349,7 +349,21 @@
 
       <h3>Does it go together?</h3>
       <p class="note">Pieces made by different parts of the program, measured where they meet. Click
-        one to go there.</p>
+        one to go there. Where a setting would fix it, <b>Try</b> builds the boat again with the change
+        and keeps it only if the problem goes and nothing new turns up.</p>
+      <div class="build-pinbar">
+        <button class="btn" id="btn-build-pin">Pin a note</button>
+        <span class="note" id="build-pin-hint">Seen something yourself? Pin it where it is.</span>
+      </div>
+      <div class="pin-form" id="build-pin-form" hidden>
+        <div class="note" id="build-pin-where"></div>
+        <textarea id="in-pin-note" rows="3" placeholder="What is wrong here, or what to remember when you get to it"></textarea>
+        <div class="build-buttons">
+          <button class="btn primary" id="btn-pin-save">Save note</button>
+          <button class="btn" id="btn-pin-cancel">Cancel</button>
+        </div>
+      </div>
+      <div id="build-fixed"></div>
       <div id="build-findings"></div>
 
       <h3 id="build-part-title">Click a part</h3>
@@ -362,37 +376,38 @@
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=2026-12-03.01.0aa38065",
-    "./js/assembly.js": "./js/assembly.js?v=2026-12-03.01.0aa38065",
-    "./js/backbone.js": "./js/backbone.js?v=2026-12-03.01.0aa38065",
-    "./js/buildmodel.js": "./js/buildmodel.js?v=2026-12-03.01.0aa38065",
-    "./js/cadexport.js": "./js/cadexport.js?v=2026-12-03.01.0aa38065",
-    "./js/dxf.js": "./js/dxf.js?v=2026-12-03.01.0aa38065",
-    "./js/fitcheck.js": "./js/fitcheck.js?v=2026-12-03.01.0aa38065",
-    "./js/fold.js": "./js/fold.js?v=2026-12-03.01.0aa38065",
-    "./js/geom.js": "./js/geom.js?v=2026-12-03.01.0aa38065",
-    "./js/guide.js": "./js/guide.js?v=2026-12-03.01.0aa38065",
-    "./js/imaging.js": "./js/imaging.js?v=2026-12-03.01.0aa38065",
-    "./js/labels.js": "./js/labels.js?v=2026-12-03.01.0aa38065",
-    "./js/loftsheet.js": "./js/loftsheet.js?v=2026-12-03.01.0aa38065",
-    "./js/model.js": "./js/model.js?v=2026-12-03.01.0aa38065",
-    "./js/nesting.js": "./js/nesting.js?v=2026-12-03.01.0aa38065",
-    "./js/offsets.js": "./js/offsets.js?v=2026-12-03.01.0aa38065",
-    "./js/packages.js": "./js/packages.js?v=2026-12-03.01.0aa38065",
-    "./js/pdf.js": "./js/pdf.js?v=2026-12-03.01.0aa38065",
-    "./js/planking.js": "./js/planking.js?v=2026-12-03.01.0aa38065",
-    "./js/scalesweep.js": "./js/scalesweep.js?v=2026-12-03.01.0aa38065",
-    "./js/sections.js": "./js/sections.js?v=2026-12-03.01.0aa38065",
-    "./js/setup.js": "./js/setup.js?v=2026-12-03.01.0aa38065",
-    "./js/transom.js": "./js/transom.js?v=2026-12-03.01.0aa38065",
-    "./js/units.js": "./js/units.js?v=2026-12-03.01.0aa38065",
-    "./js/view.js": "./js/view.js?v=2026-12-03.01.0aa38065",
-    "./js/viewer3d.js": "./js/viewer3d.js?v=2026-12-03.01.0aa38065",
-    "three/addons/OrbitControls.js": "./vendor/OrbitControls.js?v=2026-12-03.01.0aa38065",
-    "three": "./vendor/three.module.js?v=2026-12-03.01.0aa38065"
+    "./js/app.js": "./js/app.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/assembly.js": "./js/assembly.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/backbone.js": "./js/backbone.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/buildmodel.js": "./js/buildmodel.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/cadexport.js": "./js/cadexport.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/dxf.js": "./js/dxf.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/fitcheck.js": "./js/fitcheck.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/fixes.js": "./js/fixes.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/fold.js": "./js/fold.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/geom.js": "./js/geom.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/guide.js": "./js/guide.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/imaging.js": "./js/imaging.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/labels.js": "./js/labels.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/loftsheet.js": "./js/loftsheet.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/model.js": "./js/model.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/nesting.js": "./js/nesting.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/offsets.js": "./js/offsets.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/packages.js": "./js/packages.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/pdf.js": "./js/pdf.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/planking.js": "./js/planking.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/scalesweep.js": "./js/scalesweep.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/sections.js": "./js/sections.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/setup.js": "./js/setup.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/transom.js": "./js/transom.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/units.js": "./js/units.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/view.js": "./js/view.js?v=2026-12-03.01.d7c8cc7f",
+    "./js/viewer3d.js": "./js/viewer3d.js?v=2026-12-03.01.d7c8cc7f",
+    "three/addons/OrbitControls.js": "./vendor/OrbitControls.js?v=2026-12-03.01.d7c8cc7f",
+    "three": "./vendor/three.module.js?v=2026-12-03.01.d7c8cc7f"
   }
 }
 </script>
-<script type="module" src="js/app.js?v=2026-12-03.01.0aa38065"></script>
+<script type="module" src="js/app.js?v=2026-12-03.01.d7c8cc7f"></script>
 </body>
 </html>

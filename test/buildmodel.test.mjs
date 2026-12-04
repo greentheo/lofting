@@ -496,3 +496,127 @@ test('the transom and stem are offset by the plank thickness at any scale', () =
   }
 });
 
+
+// ─── fixes: each one tried on a copy, kept only if it works ───────────────
+
+const fixesMod = () => import('../js/fixes.js');
+const withStock = (p, len = 96) => { p.output.sheetLength = len; p.output.sheetWidth = 48; return p; };
+
+test('a centreline set off to one side: the datum fix finds the offset and closes the bow', async () => {
+  const { checkAll, fixesFor, trialFix } = await fixesMod();
+  const p = withStock(skiff({ planOffset: 1 }));
+  const was = checkAll(p);
+  const f = was.findings.find((x) => x.check === 'ends' && /centreline at the stem/.test(x.title));
+  assert.ok(f, was.findings.map((x) => x.title).join(' | '));
+  const fix = fixesFor(f, p, { model: was.model }).find((x) => x.id === 'datum');
+  assert.ok(fix, 'no datum fix offered');
+  const r = trialFix(p, f, fix, { before: was });
+  assert.ok(r.ok, `datum fix did not clear it: ${r.still?.title} ${r.added.map((a) => a.title)}`);
+  const datum = r.project.views.find((v) => v.type === 'halfbreadth').calibration.datum;
+  assert.ok(Math.abs(datum - 1) < 0.15, `datum ${datum}, the offset was 1"`);
+  assert.equal(p.views.find((v) => v.type === 'halfbreadth').calibration.datum, 0, 'the trial must not touch the project');
+});
+
+test('a mould past a raked transom: leaving it out clears it and stands one mould fewer', async () => {
+  const { checkAll, fixesFor, trialFix } = await fixesMod();
+  const p = withStock(skiff());
+  const was = checkAll(p);
+  const f = was.findings.find((x) => x.check === 'ends' && /aft of the transom/.test(x.title));
+  assert.ok(f && /STN 0/.test(f.title), was.findings.map((x) => x.title).join(' | '));
+  const fix = fixesFor(f, p).find((x) => x.id === 'mould-off');
+  const r = trialFix(p, f, fix, { before: was });
+  assert.ok(r.ok, JSON.stringify({ still: r.still?.title, added: r.added.map((a) => a.title) }));
+  assert.equal(r.after.moulds, r.before.moulds - 1);
+  assert.ok(r.project.output.partsOff.includes('mold-0'));
+});
+
+test('a lap wider than the plank: the narrower lap clears it', async () => {
+  const { checkAll, fixesFor, trialFix } = await fixesMod();
+  const p = withStock(skiff());
+  p.output.lap = 18;
+  const was = checkAll(p);
+  const f = was.findings.find((x) => x.check === 'laps' && x.level === 'error');
+  assert.ok(f, was.findings.map((x) => x.title).join(' | '));
+  const fix = fixesFor(f, p).find((x) => x.id === 'lap');
+  const r = trialFix(p, f, fix, { before: was });
+  assert.ok(r.cleared, r.still?.title);
+  assert.ok(r.project.output.lap < f.data.girth && r.project.output.lap > 0);
+});
+
+test('a twisting bay: the new station goes between the two, short of the stem foot', async () => {
+  const { checkAll, fixesFor, trialFix } = await fixesMod();
+  const p = withStock(skiff());
+  const was = checkAll(p);
+  const f = was.findings.find((x) => x.check === 'twist');
+  assert.ok(f, was.findings.map((x) => x.title).join(' | '));
+  const fix = fixesFor(f, p, { model: was.model }).find((x) => x.id === 'station');
+  assert.ok(fix, 'no station offered');
+  const r = trialFix(p, f, fix, { before: was });
+  const added = r.project.stations.find((s) => !p.stations.some((q) => q.name === s.name));
+  assert.ok(added && /½/.test(added.name), JSON.stringify(added));
+  assert.ok(added.x > 160 && added.x < STEM_X, `station at ${added.x}`);
+  assert.equal(r.after.moulds, r.before.moulds + 1);
+  // Here it does not help - this hull closes like a square root at the stem,
+  // so the last bay twists whatever its length - and the trial says so
+  // rather than keeping a mould that buys nothing.
+  assert.equal(r.ok, !r.still && !r.added.length);
+  if (r.still) assert.equal(r.still.data.strake, f.data.strake, 'the same twist, moved');
+});
+
+test('lined-up butts: staggering at the cost of a piece is tried, and its cost is counted', async () => {
+  const { checkAll, fixesFor, trialFix } = await fixesMod();
+  const p = withStock(skiff(), 72);
+  const was = checkAll(p);
+  const f = was.findings.find((x) => x.check === 'butts');
+  assert.ok(f, was.findings.map((x) => x.title).join(' | '));
+  const fix = fixesFor(f, p).find((x) => x.id === 'stagger');
+  const r = trialFix(p, f, fix, { before: was });
+  assert.ok(r.cleared || r.still.size < f.size, `still ${r.still?.title}`);
+  assert.ok(r.after.pieces >= r.before.pieces);
+  assert.ok(!r.project.model, 'sanity');
+  assert.ok(!fixesFor(f, r.project).some((x) => x.id === 'stagger'), 'not offered twice');
+});
+
+test('a "fix" that loses the planks is not a fix, though every finding went with them', async () => {
+  const { checkAll, trialFix } = await fixesMod();
+  const p = withStock(skiff());
+  const was = checkAll(p);
+  const f = was.findings[0];
+  const r = trialFix(p, f, { apply: (q) => { q.curves = []; } }, { before: was });
+  assert.equal(r.ok, false);
+  assert.ok(r.broke.length || r.error, 'should say what broke');
+});
+
+test('a finding is the same finding at another size', async () => {
+  const { findingKey } = await fixesMod();
+  const a = { check: 'twist', title: 'The "side" plank twists 0.395" between 8 and STEM' };
+  const b = { check: 'twist', title: 'The "side" plank twists 0-0-3 between 8 and STEM' };
+  const c = { check: 'twist', title: 'The "bottom" plank twists 0.395" between 8 and STEM' };
+  assert.equal(findingKey(a), findingKey(b));
+  assert.notEqual(findingKey(a), findingKey(c));
+});
+
+// ─── pins: the builder's own notes ────────────────────────────────────────
+
+test('pins are saved with the project and go out in the Guide and the package', async () => {
+  const { pinNotes, pinWhere } = await fixesMod();
+  const p = withStock(skiff());
+  p.pins.push({ id: 'pin1', at: { x: 41, y: 20, z: 15 }, part: 'panel-side-port', partName: 'Panel side',
+                note: 'Check the chine here', created: '2026-12-03' });
+  p.pins.push({ id: 'pin2', at: { x: 100, y: -20, z: 15 }, note: 'already sorted', done: true });
+  const back = new Project(JSON.parse(JSON.stringify(p.toJSON())));
+  assert.deepEqual(back.pins, p.pins, 'pins survive a save and load');
+
+  assert.match(pinWhere(p, p.pins[0]), /station 2.*port.*Panel side/);
+  const notes = pinNotes(p);
+  assert.equal(notes.length, 1, 'a done note leaves the package');
+
+  const { buildPackage } = await import('../js/packages.js');
+  const pkg = buildPackage(p, OPTS);
+  assert.match(pkg.warnings[0], /^YOUR NOTE 1 — Check the chine here \(.*station 2/);
+
+  const { buildGuide } = await import('../js/guide.js');
+  const step = buildGuide(p, { hasImage: true }).steps.find((s) => s.id === 'build');
+  assert.equal(step.state, 'warn', 'an open note is something to deal with');
+  assert.ok(step.items.some((i) => /Your note 1: Check the chine here/.test(i.label)));
+});

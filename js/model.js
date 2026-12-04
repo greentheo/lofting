@@ -119,6 +119,9 @@ export class Project {
                     partsOff: [], loftGrid: 6, paper: 'letter', rotations: 4, backboneThickness: 0.75, setupHeight: null,
                     ...(data.output || {}) };
     this.spacingChain = data.spacingChain || '';
+    // The builder's own notes, pinned to a place on the boat in the Build tab:
+    // [{id, at: {x, y, z}, part, note, created}], boat coordinates.
+    this.pins = (data.pins || []).map((p) => ({ ...p, at: { ...p.at } }));
     // Keep generated ids from colliding with ids restored from a saved file.
     for (const o of [...this.views, ...this.curves]) {
       const n = Number(String(o.id).slice(1));
@@ -153,6 +156,7 @@ export class Project {
       stations: this.stations, views: this.views.map((v) => v.toJSON()),
       curves: this.curves.map((c) => c.toJSON()),
       mask: this.mask, snap: this.snap, output: this.output, spacingChain: this.spacingChain,
+      pins: this.pins,
     };
   }
 }

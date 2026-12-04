@@ -505,7 +505,7 @@ function alignAlongLength(A, B, tip = []) {
  * belongs, instead of somewhere unsupported.
  */
 export function splitPanel(panel, maxLength, stations, opts = {}) {
-  const { avoid = new Set(), real = null } = opts;
+  const { avoid = new Set(), real = null, stagger = false } = opts;
   const last = panel.count - 1;
   // A join can only land on a real station - that is where the frame is. The
   // rungs between stations only fair the plank.
@@ -560,13 +560,15 @@ export function splitPanel(panel, maxLength, stations, opts = {}) {
       let best = far, bestScore = -1;
       for (let e = far; e > start + 1; e--) {
         if (!ok(e)) continue;
-        if (need(e) !== target) break;       // any earlier and it costs a piece
+        // Any earlier and it costs a piece - unless staggering was asked for
+        // at that price, in which case clearance wins outright.
+        if (need(e) !== target && !stagger) break;
         const clear = avoid.size
           ? Math.min(...[...avoid].map((a) => Math.abs(ord[a] - ord[e])))
           : Infinity;
         // Distance from the nearest neighbouring join first, then length: a
         // long piece is worth having, but not at the price of a lined-up seam.
-        const score = Math.min(clear, 3) * 1000 + (e - start);
+        const score = Math.min(clear, 3) * 1000 + (e - start) - (need(e) !== target ? 500 : 0);
         if (score > bestScore) { bestScore = score; best = e; }
       }
       end = best;
@@ -694,7 +696,8 @@ export function buildPlanking(preparedSections, opts = {}) {
     s.developed = dev.count;
     // What the plank below joined at, so this one can join somewhere else.
     const avoid = new Set(recentJoins.flat());
-    const pieces = splitPanel(dev, usableStock(opts).length, stations, { avoid, real });
+    const pieces = splitPanel(dev, usableStock(opts).length, stations,
+      { avoid, real, stagger: !!opts.staggerJoins });
     recentJoins.push(pieces.map((q) => q.joinAt).filter((q) => q != null));
     if (recentJoins.length > 2) recentJoins.shift();   // two planks down is clear enough
     pieces.forEach((p, i) => panels.push({

@@ -20,6 +20,7 @@ import { nestPartsShape } from './nesting.js';
 import { buildTable, cellText, toCSV } from './offsets.js';
 import { strongbackTable } from './setup.js';
 import { checkProject } from './fitcheck.js';
+import { pinNotes } from './fixes.js';
 import { centrelineDrift } from './sections.js';
 import { unplaceable } from './labels.js';
 import { dxfDocument, polyline, text as dxfText, zipStore } from './dxf.js';
@@ -101,7 +102,10 @@ export function buildPackage(project, opts = {}) {
     const tag = f.level === 'error' ? 'WILL NOT FIT' : f.level === 'warn' ? 'FIT CHECK' : 'BUILD NOTE';
     (f.level === 'error' ? fitFirst : warnings).push(`${tag} — ${f.title}. ${f.text}`);
   }
-  warnings.unshift(...fitFirst);
+  // The builder's own notes from the Build tab come first of all: they are
+  // what the person who will cut this already knows needs looking at.
+  const pins = pinNotes(project).map((n) => `YOUR NOTE ${n.n} — ${n.text}`);
+  warnings.unshift(...pins, ...fitFirst);
 
   // A label that would not fit on its part was left off rather than written
   // into the offcut. That is the right call, and it still has to be said.

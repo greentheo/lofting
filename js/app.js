@@ -17,6 +17,7 @@ import { sweepScales, frontier, scaleSteps, hullLength } from './scalesweep.js';
 import { downloadBlob } from './dxf.js';
 import { buildModel, settingsFrom } from './buildmodel.js';
 import { fitCheck } from './fitcheck.js';
+import { fixesFor, trialFix, findingKey, pinWhere } from './fixes.js';
 import { stationLabel } from './setup.js';
 import { norm, sub, dist, add, mul, dot, controlTangents } from './geom.js';
 
@@ -175,6 +176,7 @@ canvas.addEventListener('contextmenu', (e) => {
 });
 
 canvas.addEventListener('pointerdown', (e) => {
+  S.retraceAt = null;            // the ring from the Build tab has done its job
   if (!S.image) return;
   canvas.setPointerCapture(e.pointerId);
   const sp = localPt(e);
@@ -2270,9 +2272,10 @@ window.lofting = {
 // ─── virtual build ────────────────────────────────────────────────────────
 // three.js is 1.3 MB and only this tab needs it, so it is loaded the first time
 // the tab opens rather than holding up the app.
-const B = { viewer: null, model: null, findings: [], open: false };
+const B = { viewer: null, model: null, findings: [], open: false,
+            pinning: false, pending: null, editing: null, trial: null, lastFix: null };
 
-async function openBuild() {
+async function openBuild(opts = {}) {
   B.open = true;
   const host = $('#build-view');
   host.hidden = false;
@@ -2287,6 +2290,7 @@ async function openBuild() {
   }
   B.model = model;
   B.findings = fitCheck(model, { fmt });
+  B.trial = null;
   renderBuildFindings();
   showBuildPart(null);
   if (!model.parts.some((p) => p.kind === 'panel' || p.kind === 'mold')) {
@@ -2302,7 +2306,8 @@ async function openBuild() {
     });
   }
   if (!B.open) return;                       // the tab was left while three.js loaded
-  B.viewer.setModel(model);
+  B.viewer.setModel(model, { keepView: !!opts.keepView });
+  B.viewer.setPins(S.project.pins);
   $('#in-build-time').max = String(model.steps.length);
   applyBuildOptions();
   // Open on the finished hull, still on its moulds - the picture worth seeing
@@ -2313,6 +2318,7 @@ async function openBuild() {
 
 function closeBuild() {
   B.open = false;
+  if (B.pinning) setPinning(false);
   $('#build-view').hidden = true;
   B.viewer?.stop();
 }
@@ -2375,13 +2381,41 @@ const LEVEL = { error: 'will not fit', warn: 'worth changing', note: 'good to kn
 function renderBuildFindings() {
   const host = $('#build-findings');
   host.textContent = '';
+  const fmt = (v) => formatLength(v, S.project.output.unitMode);
+  renderFixedBanner();
+
+  // The builder's own notes first: what they saw outranks what was measured.
+  (S.project.pins || []).forEach((p, i) => {
+    const card = el('div', {
+      class: `finding pin${p.done ? ' done' : ''}`,
+      onclick: () => {
+        B.viewer?.flyTo(p.at);
+        const part = B.model?.parts.find((q) => q.id === p.part);
+        if (part) { B.viewer?.select(part.id); showBuildPart(part); }
+      },
+    },
+    el('div', {}, el('span', { class: 'lv', text: `your note ${i + 1}` }), el('b', { text: p.note })),
+    el('div', { class: 'd', text: [pinWhere(S.project, p, B.model), p.created].filter(Boolean).join(' · ') }),
+    el('div', { class: 'fixes' },
+      el('button', { class: 'btn', text: 'Edit', onclick: (e) => { e.stopPropagation(); editPin(p); } }),
+      el('button', { class: 'btn', text: p.done ? 'Reopen' : 'Done',
+        title: 'Done notes stay on the boat, greyed, and leave the package',
+        onclick: (e) => { e.stopPropagation(); p.done = !p.done; pinsChanged(); } }),
+      el('button', { class: 'btn', text: 'Remove', onclick: (e) => {
+        e.stopPropagation();
+        S.project.pins = S.project.pins.filter((q) => q !== p);
+        pinsChanged();
+      } })));
+    host.append(card);
+  });
+
   // Not a finding - it is right for a plan drawn to the inside of the
   // planking - but the picture depends on it, so say what is drawn.
   if (B.model?.plankNominal) {
     host.append(el('div', { class: 'finding note' },
       el('div', {}, el('span', { class: 'lv', text: 'Note' }), el('b', { text: 'Plank thickness is 0' })),
       el('div', { class: 'd', text: `So the moulds are cut to the lines and the planks are drawn a nominal `
-        + `${formatLength(B.model.plankShown, S.project.output.unitMode)} thick outside them. Right if the plan's `
+        + `${fmt(B.model.plankShown)} thick outside them. Right if the plan's `
         + `lines are to the inside of the planking; if they are to the outside, set the plank thickness in `
         + `Output and the moulds will be cut that much smaller.` })));
   }
@@ -2393,7 +2427,7 @@ function renderBuildFindings() {
     return;
   }
   for (const f of B.findings) {
-    host.append(el('div', {
+    const card = el('div', {
       class: `finding ${f.level}`,
       onclick: () => {
         B.viewer?.flyTo(f.at);
@@ -2405,9 +2439,206 @@ function renderBuildFindings() {
       },
     },
     el('div', {}, el('span', { class: 'lv', text: LEVEL[f.level] }), el('b', { text: f.title })),
-    el('div', { class: 'd', text: f.text })));
+    el('div', { class: 'd', text: f.text }));
+    const fixes = fixesFor(f, S.project, { fmt, model: B.model });
+    if (fixes.length) {
+      const row = el('div', { class: 'fixes' });
+      for (const fix of fixes) {
+        if (fix.kind === 'program') {
+          row.append(el('div', { class: 'why', text: `${fix.label}. ${fix.detail}` }));
+          continue;
+        }
+        row.append(el('button', {
+          class: 'btn', title: fix.detail,
+          text: fix.kind === 'setting' ? `Try: ${fix.label}` : fix.label,
+          onclick: (e) => {
+            e.stopPropagation();
+            if (fix.kind === 'setting') tryFix(f, fix); else showRetrace(fix);
+          },
+        }));
+      }
+      card.append(row);
+    }
+    if (B.trial && B.trial.key === findingKey(f)) card.append(trialView(B.trial));
+    host.append(card);
   }
 }
+
+// ─── fixes ────────────────────────────────────────────────────────────────
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** What a change costs, in what a builder buys and makes. */
+function costLine(r) {
+  const bits = [];
+  const d = (k) => r.after[k] - r.before[k];
+  if (d('sheets')) bits.push(`${d('sheets') > 0 ? '+' : ''}${plural(d('sheets'), 'sheet')} of stock`);
+  if (d('pieces')) bits.push(`${d('pieces') > 0 ? '+' : ''}${plural(d('pieces'), 'plank piece')}`);
+  if (d('moulds')) bits.push(`${d('moulds') > 0 ? '+' : ''}${plural(d('moulds'), 'mould')}`);
+  return bits.length ? bits.join(', ') : 'no more stock, pieces or moulds';
+}
+
+function tryFix(finding, fix) {
+  const fmt = (v) => formatLength(v, S.project.output.unitMode);
+  const r = trialFix(S.project, finding, fix, { fmt, before: { model: B.model, findings: B.findings } });
+  if (r.ok) { applyFix(fix, r, finding); return; }
+  B.trial = { key: findingKey(finding), fix, r, finding };
+  renderBuildFindings();
+}
+
+function trialView({ fix, r, finding }) {
+  const items = [];
+  if (r.error) items.push(`The boat could not be built with it: ${r.error}`);
+  for (const b of r.broke || []) items.push(`It breaks the planking: ${b}`);
+  if (r.still) {
+    items.push(r.still.size != null && finding.size != null && r.still.size < finding.size
+      ? `Smaller, but still there: ${r.still.title}`
+      : `Still there: ${r.still.title}`);
+  }
+  for (const a of r.added) items.push(`It would bring a new one: ${a.title}`);
+  return el('div', { class: 'trial no', onclick: (e) => e.stopPropagation() },
+    el('b', { text: `Tried "${fix.label}" — not applied.` }),
+    el('ul', {}, items.map((t) => el('li', { text: t }))),
+    el('div', { class: 'd', text: `Cost: ${costLine(r)}.` }),
+    el('div', { class: 'fixes' },
+      el('button', { class: 'btn', text: 'Apply anyway', onclick: () => applyFix(fix, r, finding) }),
+      el('button', { class: 'btn', text: 'Never mind', onclick: () => { B.trial = null; renderBuildFindings(); } })));
+}
+
+/** The settings a fix can touch, so it can be taken back. */
+function fixSnapshot() {
+  return JSON.stringify({
+    output: S.project.output, stations: S.project.stations,
+    datums: S.project.views.map((v) => v.calibration.datum || 0),
+  });
+}
+
+function applyFix(fix, r, finding) {
+  const snap = fixSnapshot();
+  fix.apply(S.project);
+  B.trial = null;
+  B.lastFix = {
+    label: fix.label, snap, finding: finding.title,
+    cleared: r.cleared, also: r.alsoCleared.map((g) => g.title), cost: costLine(r),
+  };
+  afterProjectChange();
+}
+
+function undoFix() {
+  if (!B.lastFix) return;
+  const s = JSON.parse(B.lastFix.snap);
+  S.project.output = s.output;
+  S.project.stations = s.stations;
+  S.project.views.forEach((v, i) => { v.calibration.datum = s.datums[i] ?? 0; });
+  flashHint(`Took back "${B.lastFix.label}".`);
+  B.lastFix = null;
+  afterProjectChange();
+}
+
+/** A fix touched the project: everything that reads it is worked out again. */
+function afterProjectChange() {
+  refreshAll(); refreshSections(); scheduleSave();
+  if (B.open) openBuild({ keepView: true });
+}
+
+function renderFixedBanner() {
+  const host = $('#build-fixed');
+  host.textContent = '';
+  const f = B.lastFix;
+  if (!f) return;
+  host.append(el('div', { class: 'fixed-banner' },
+    el('div', { class: 'grow' },
+      el('b', { text: `Applied: ${f.label}.` }),
+      el('div', { class: 'd', text: (f.cleared ? `Cleared "${f.finding}".` : `"${f.finding}" is still there.`)
+        + (f.also.length ? ` Also cleared: ${f.also.join('; ')}.` : '')
+        + ` Cost: ${f.cost}.` })),
+    el('button', { class: 'btn', text: 'Undo', onclick: undoFix })));
+}
+
+/** A re-trace is the builder's: open the line, at the place, and let them look. */
+function showRetrace(fix) {
+  const view = S.project.views.find((v) => v.type === fix.view);
+  if (!view) return;
+  const curve = S.project.curvesFor(view.id).find((c) => fix.curve.test(c.name));
+  S.activeViewId = view.id;
+  if (curve) S.activeCurveId = curve.id;
+  showTab('curves');
+  refreshAll();
+  const px = view.calibration.toPx(fix.at);
+  if (Number.isFinite(px[0])) {
+    const r = S.canvas.getBoundingClientRect();
+    S.viewport.scale = Math.max(S.viewport.scale, 1.5);
+    S.viewport.tx = r.width / 2 - px[0] * S.viewport.scale;
+    S.viewport.ty = r.height / 2 - px[1] * S.viewport.scale;
+    S.retraceAt = px;
+  }
+  flashHint(`${fix.label.replace(/^Show /, 'Showing ')}: ${fix.detail}`);
+  draw();
+}
+
+// ─── pins ─────────────────────────────────────────────────────────────────
+
+function pinsChanged() {
+  scheduleSave();
+  B.viewer?.setPins(S.project.pins);
+  renderBuildFindings();
+}
+
+function setPinning(on) {
+  B.pinning = on;
+  $('#btn-build-pin').classList.toggle('on', on);
+  $('#btn-build-pin').textContent = on ? 'Cancel' : 'Pin a note';
+  $('#build-pin-hint').textContent = on ? 'Click the boat where it is.' : 'Seen something yourself? Pin it where it is.';
+  B.viewer?.setPickMode(on ? (hit) => {
+    setPinning(false);
+    B.pending = { ...hit };
+    B.editing = null;
+    openPinForm(hit, '');
+  } : null);
+}
+
+function openPinForm(where, text) {
+  $('#build-pin-form').hidden = false;
+  $('#build-pin-where').textContent = `Pinned ${pinWhere(S.project, where, B.model) || 'on the boat'}.`;
+  $('#in-pin-note').value = text;
+  $('#in-pin-note').focus();
+  // Show the spot while the note is written.
+  if (B.pending) B.viewer?.setPins([...S.project.pins, B.pending]);
+}
+
+function closePinForm() {
+  $('#build-pin-form').hidden = true;
+  B.pending = null;
+  B.editing = null;
+  B.viewer?.setPins(S.project.pins);
+}
+
+function editPin(p) {
+  B.pending = null;
+  B.editing = p;
+  openPinForm(p, p.note);
+}
+
+$('#btn-build-pin').addEventListener('click', () => {
+  if (!B.viewer) return;
+  closePinForm();
+  setPinning(!B.pinning);
+});
+$('#btn-pin-cancel').addEventListener('click', closePinForm);
+$('#btn-pin-save').addEventListener('click', () => {
+  const note = $('#in-pin-note').value.trim();
+  if (!note) { closePinForm(); return; }
+  if (B.editing) {
+    B.editing.note = note;
+  } else if (B.pending) {
+    S.project.pins.push({
+      id: `pin${Date.now().toString(36)}`, at: B.pending.at, part: B.pending.part,
+      partName: B.pending.partName, note, created: new Date().toISOString().slice(0, 10),
+    });
+  }
+  closePinForm();
+  pinsChanged();
+});
 
 /** The clicked part, flat, as it comes off the sheet. */
 function showBuildPart(part) {

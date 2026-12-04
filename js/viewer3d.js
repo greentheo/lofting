@@ -19,6 +19,7 @@ const COLORS = {
   strake: [0x3a8edc, 0x4fb6a8, 0x9ac24a, 0xe6c32d, 0xe6912d, 0xd8644a, 0xb05ac8],
   mold: 0xc9a46a, backbone: 0x9a6a3c, transom: 0xb98a52, strongback: 0x6b5b4a,
   leg: 0x8c7a62, select: 0xff3d8b, lined: 0xff3b30, join: 0xffd24d, curve: 0xffffff,
+  pin: 0x2ee6a6, pinDone: 0x7a8494,
 };
 /**
  * A thin surface given a thickness: the surface itself, a copy moved along
@@ -94,6 +95,8 @@ export function createViewer(host, cb = {}) {
   let parts = new Map();        // id -> { part, group, mesh, ... }
   let jig = null, hull = null;  // groups
   let floor = null, marker = null;
+  let pinObjects = [];          // what setPins drew, to take away again
+  let pickFn = null;            // set while placing a pin: a click reports where
   let overlays = { curves: null, joins: [] };
   const state = { time: 0, explode: 0, playing: false, heat: '', oneSide: false,
                   moulds: true, labels: true, curves: false, joins: true, selected: null };
@@ -103,13 +106,16 @@ export function createViewer(host, cb = {}) {
 
   // ── building the scene ───────────────────────────────────────────────
   function clear() {
+    pinObjects = [];
     for (const g of [jig, hull, floor, marker]) if (g) g.parent?.remove(g);
     world.traverse((o) => { o.geometry?.dispose?.(); });
     parts = new Map();
     overlays = { curves: null, joins: [] };
   }
 
-  function setModel(model) {
+  function setModel(model, opts = {}) {
+    const keep = opts.keepView && home
+      ? { target: controls.target.clone(), position: camera.position.clone() } : null;
     clear();
     M = model;
     jig = new THREE.Group(); jig.matrixAutoUpdate = false;
@@ -157,6 +163,8 @@ export function createViewer(host, cb = {}) {
     const dist = (radius / Math.sin(half)) / Math.min(1, camera.aspect) * 0.95;
     camera.position.copy(target).add(new THREE.Vector3(0.5, 0.42, 0.76).normalize().multiplyScalar(dist));
     home = { target: target.clone(), position: camera.position.clone() };
+    // Rebuilt after a fix: stay where the builder was looking.
+    if (keep) { controls.target.copy(keep.target); camera.position.copy(keep.position); }
     controls.update();
     update(true);
   }
@@ -524,6 +532,15 @@ export function createViewer(host, cb = {}) {
     const hit = ray.intersectObjects(meshes, false)[0];
     let id = null;
     for (let o = hit?.object; o; o = o.parent) if (o.userData.partId) { id = o.userData.partId; break; }
+    if (pickFn) {
+      if (!hit || !id) return;
+      // Back into the boat's own coordinates: the part's group is where the
+      // turn-over and the exploded view are applied, and inside it every
+      // part is drawn where it sits on the boat.
+      const local = parts.get(id).group.worldToLocal(hit.point.clone());
+      pickFn({ at: { x: local.x, y: local.y, z: local.z }, part: id, partName: parts.get(id).part.name });
+      return;
+    }
     select(id);
     cb.onSelect?.(id ? parts.get(id).part : null);
   });
@@ -532,6 +549,38 @@ export function createViewer(host, cb = {}) {
   function select(id) {
     state.selected = id;
     update();
+  }
+
+  /**
+   * The builder's notes, drawn where they were pinned: a dot and its number,
+   * riding on the part they were pinned to so they turn over with it.
+   */
+  function setPins(pins = []) {
+    for (const o of pinObjects) o.parent?.remove(o);
+    pinObjects = [];
+    if (!M) return;
+    // Big enough to find on the whole boat; it is a note, not a measurement.
+    const r = Math.max(0.15, M.beam * 0.04);
+    pins.forEach((p, i) => {
+      if (!p.at) return;
+      const g = new THREE.Group();
+      g.position.set(p.at.x, p.at.y, p.at.z);
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12),
+        new THREE.MeshBasicMaterial({ color: p.done ? COLORS.pinDone : COLORS.pin, depthTest: false }));
+      ball.renderOrder = 11;
+      g.add(ball);
+      const s = sprite(`${i + 1}`, M.beam * 0.11);
+      s.center.set(0.5, -0.35);              // sits just above the dot on screen
+      g.add(s);
+      (parts.get(p.part)?.group || hull).add(g);
+      pinObjects.push(g);
+    });
+  }
+
+  /** While set, a click on the boat reports where instead of selecting. */
+  function setPickMode(fn) {
+    pickFn = fn || null;
+    renderer.domElement.style.cursor = pickFn ? 'crosshair' : '';
   }
 
   /** Point the camera at a place on the boat (boat coordinates). */
@@ -596,7 +645,7 @@ export function createViewer(host, cb = {}) {
     get playing() { return state.playing; },
     setExplode(e) { state.explode = e; update(); },
     setOption(name, value) { state[name] = value; update(name === 'heat'); },
-    select, flyTo, resize,
+    select, flyTo, resize, setPins, setPickMode,
     /** Back to the whole boat. */
     home() {
       if (!home) return;
