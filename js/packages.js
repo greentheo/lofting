@@ -18,7 +18,7 @@ import { buildLoftSheets, loftSheetDxf } from './loftsheet.js';
 import { assemblyOutlines, explodedLayout } from './assembly.js';
 import { nestPartsShape } from './nesting.js';
 import { buildTable, cellText, toCSV } from './offsets.js';
-import { strongbackTable } from './setup.js';
+import { strongbackTable, stemPostText } from './setup.js';
 import { checkProject } from './fitcheck.js';
 import { pinNotes } from './fixes.js';
 import { centrelineDrift } from './sections.js';
@@ -398,7 +398,8 @@ function offsetPages(pkg) {
 function setupRows(pkg) {
   return strongbackTable(pkg.project,
     { scale: pkg.settings.scale, setupHeight: pkg.settings.setupHeight,
-      plankThickness: pkg.settings.plankThickness });
+      plankThickness: pkg.settings.plankThickness,
+      backboneThickness: pkg.settings.backboneThickness ?? 0.75 });
 }
 
 function setupPages(pkg) {
@@ -413,8 +414,8 @@ function setupPages(pkg) {
     head: ['Stn', 'Position', 'Sheer', 'Keel', 'Mould depth', 'Leg to strongback'],
     rows: setup.rows.map((r) => [String(r.station), u(r.x), u(r.sheerZ), u(r.keelZ),
                                  u(r.depth), u(r.legLength)]),
-    note: setup.warnings.join('  ') || 'Set every mould so its baseline mark is at the height '
-      + 'above, and the hull comes out fair.',
+    note: [setup.warnings.join('  ') || 'Set every mould so its baseline mark is at the height '
+      + 'above, and the hull comes out fair.', stemPostText(setup.post, u)].filter(Boolean).join('  '),
     paper: pkg.settings.paper,
   }).pages;
 }
@@ -431,6 +432,9 @@ function setupFiles(pkg) {
       ['station', 'position', 'sheer', 'keel', 'mould_depth', 'leg_to_strongback'],
       ...setup.rows.map((r) => [r.station, u(r.x), u(r.sheerZ), u(r.keelZ),
                                 u(r.depth), u(r.legLength)]),
+      ...(setup.post ? [[],
+        ['stem_post', 'aft_face_position', 'aft_edge_length', 'forward_edge_length', 'top_cut_off_square_deg'],
+        ['', u(setup.post.xa), u(setup.post.aft), u(setup.post.fore), setup.post.bevelDeg.toFixed(1)]] : []),
     ]),
   }];
 }
@@ -712,7 +716,8 @@ ${setup.rows.length
   STN   SHEER        KEEL         LEG TO STRONGBACK
 ${setup.rows.map((r) => `  ${String(r.station).padStart(3)}   `
     + `${pkg.unitLabel(r.sheerZ).padEnd(12)} ${pkg.unitLabel(r.keelZ).padEnd(12)} `
-    + `${pkg.unitLabel(r.legLength)}`).join('\n')}`
+    + `${pkg.unitLabel(r.legLength)}`).join('\n')}${setup.post
+    ? `\n\n${wrap(stemPostText(setup.post, pkg.unitLabel), '')}` : ''}`
   : 'No sections yet, so no setup figures.'}
 
 READING THE FULL-SIZE LOFTING SHEETS

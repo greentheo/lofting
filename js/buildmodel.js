@@ -18,7 +18,8 @@
 import { prepareSections, collectParts } from './cadexport.js';
 import { endSections } from './transom.js';
 import { backboneParts } from './backbone.js';
-import { stationLabel } from './setup.js';
+import { stationLabel, stemPostText } from './setup.js';
+import { formatLength } from './units.js';
 import { usableStock } from './nesting.js';
 import { stripTriangles } from './fold.js';
 
@@ -145,6 +146,28 @@ export function buildModel(project, opts = {}) {
     });
   }
 
+  // ── the stem post ────────────────────────────────────────────────────
+  // Stood on the strongback from the LENGTHS the setup table gives, not from
+  // the stem: fitcheck then measures whether the stem head really lands on it.
+  const post = setup.post;
+  if (post && post.aft > 0 && post.fore > 0) {
+    const corners = [
+      { x: post.xa, z: H }, { x: post.xf, z: H },
+      { x: post.xf, z: H - post.fore }, { x: post.xa, z: H - post.aft },
+    ];
+    const z0 = Math.min(...corners.map((q) => q.z));
+    parts.push({
+      id: 'stem-post', kind: 'post', name: 'Stem post',
+      notes: [stemPostText(post, (v) => formatLength(v, project.output.unitMode))],
+      flat: corners.map((q) => ({ u: q.x - post.xa, v: q.z - z0 })),
+      target: corners.map((q) => ({ x: q.x, y: 0, z: q.z })),
+      thickness: post.siding,
+      // The cut end, aft corner then forward: what the stem head sits on.
+      end: [corners[3], corners[2]],
+      side: null,
+    });
+  }
+
   // ── the backbone ─────────────────────────────────────────────────────
   const timbers = backboneParts(project, {
     scale, thickness: settings.backboneThickness ?? 0.75,
@@ -261,6 +284,7 @@ export function buildModel(project, opts = {}) {
   const push = (id, title, list, extra = {}) => { if (list.length || extra.always) steps.push({ id, title, parts: list, ...extra }); };
   push('strongback', 'Strongback, with the stations marked', ids((p) => p.kind === 'strongback'));
   push('moulds', 'Moulds stood up at their stations, on their legs', ids((p) => p.kind === 'mold'));
+  push('post', 'Stem post on the strongback, to hold the stem head', ids((p) => p.kind === 'post'));
   push('backbone', 'Backbone: stem, hog and transom', ids((p) => (p.kind === 'backbone' && !p.structure)
     || p.kind === 'transom'));
   strakes.forEach((s, order) => {

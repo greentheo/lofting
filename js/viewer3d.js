@@ -169,7 +169,7 @@ export function createViewer(host, cb = {}) {
     update(true);
   }
 
-  const isJig = (p) => p.kind === 'strongback' || p.kind === 'mold';
+  const isJig = (p) => p.kind === 'strongback' || p.kind === 'mold' || p.kind === 'post';
 
   function material(color, opts = {}) {
     return new THREE.MeshStandardMaterial({ color, roughness: 0.8, metalness: 0, side: THREE.DoubleSide, ...opts });
@@ -285,7 +285,8 @@ export function createViewer(host, cb = {}) {
     const d = part.thickness || 0.5;
     const geo = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false });
     geo.translate(0, 0, -d / 2);
-    const mesh = new THREE.Mesh(geo, material(part.kind === 'mold' ? COLORS.mold : COLORS.backbone,
+    const mesh = new THREE.Mesh(geo, material(part.kind === 'mold' ? COLORS.mold
+      : part.kind === 'post' ? COLORS.leg : COLORS.backbone,
       part.kind === 'mold' ? { transparent: true, opacity: 0.92 } : {}));
     mesh.matrixAutoUpdate = false;
     const dx = part.target[0].x - part.flat[0].u, dz = part.target[0].z - part.flat[0].v;
@@ -457,7 +458,7 @@ export function createViewer(host, cb = {}) {
         const local = e.part.kind === 'panel' ? p : clamp01((p - stagger) / 0.5);
         const hidden = local <= 0
           || (state.oneSide && e.part.side === 'stbd')
-          || (!state.moulds && e.part.kind === 'mold');
+          || (!state.moulds && (e.part.kind === 'mold' || e.part.kind === 'post'));
         e.group.visible = !hidden;
         if (hidden) return;
 
@@ -493,13 +494,13 @@ export function createViewer(host, cb = {}) {
     // Boat coordinates, and the boat is upside down: -z is UP on the bench.
     const d = M.beam * 1.4;
     if (part.kind === 'transom') return new THREE.Vector3(-d, 0, -d * 0.4);
-    if (part.kind === 'strongback') return new THREE.Vector3(0, 0, d * 0.6);
+    if (part.kind === 'strongback' || part.kind === 'post') return new THREE.Vector3(0, 0, d * 0.6);
     return new THREE.Vector3(0, 0, -d);
   }
 
   function explodeOffset(part) {
     const d = M.beam * 0.9;
-    if (part.kind === 'mold' || part.kind === 'strongback') return new THREE.Vector3();
+    if (part.kind === 'mold' || part.kind === 'strongback' || part.kind === 'post') return new THREE.Vector3();
     if (part.kind === 'transom') return new THREE.Vector3(-d, 0, 0);
     if (part.kind === 'backbone') {
       return part.key === 'stem' ? new THREE.Vector3(d, 0, 0) : new THREE.Vector3(0, 0, -d * (part.structure ? 1.6 : 0.8));

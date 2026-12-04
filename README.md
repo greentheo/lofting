@@ -286,7 +286,16 @@ is a mould's lowest edge, not the keel.
 The **strongback setup** table gives, per station: sheer, keel, mould depth, and
 the **leg length** from the strongback up to that mould's lowest edge. The setup
 height is chosen to clear the deepest mould unless you set one, and a height that
-would bury a mould is refused rather than silently used.
+would bury a mould is refused rather than silently used. It clears the stem head
+too, if the stem stands proud of the sheer.
+
+Under the table is the **stem post**. Upside down, the keel carries the stem's
+foot, but the stem's head comes down forward of every mould with nothing under
+it. A post (a 2×4, 3½″ fore and aft) stands on the strongback there. The table
+says where its aft face goes relative to the forward mould, how long each edge
+is, and how far off square to cut its top: the stem's rake at the head, so the
+head sits flat on it. The Build tab stands the post up from those lengths and
+checks that the stem head actually lands on it.
 
 The same figures are printed **on each mould** — station, sheer, keel, leg — at
 full size in the DXF and scaled with the drawing in the PDF, so the shape and its
@@ -892,7 +901,7 @@ One `.zip`, grouped by what the files are for:
 |---|---|
 | `README.txt` | what is in the package, the setup figures, the Fusion steps and the exact station plane offsets |
 | `tables/offsets.csv` | the table of offsets |
-| `tables/strongback-setup.csv` | setup height, and per station: sheer, keel, mould depth, leg length |
+| `tables/strongback-setup.csv` | setup height, and per station: sheer, keel, mould depth, leg length; then the stem post |
 | `tables/sections.csv` | every derived point, if you'd rather script it |
 | `tables/parts.csv`, `tables/panels.csv` | the cut list, and every panel with its developed size |
 | `drawings/hull-sections-3d.dxf` | all sections as 3D polylines at their true station positions, one layer each — try this in Fusion first, and if the 3D coordinates survive you can loft straight away |

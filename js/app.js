@@ -1431,6 +1431,11 @@ $('#in-lapedge').addEventListener('change', (e) => {
   S.project.output.lapEdge = e.target.value === 'lower' ? 'lower' : 'upper';
   refreshSections(); scheduleSave();
 });
+// Joins move, and a plank piece may be added: the Build view has to follow.
+$('#in-stagger').addEventListener('change', (e) => {
+  S.project.output.staggerJoins = e.target.checked;
+  afterProjectChange();
+});
 
 lenField('#in-backbone', 'backboneThickness');
 $('#in-setupheight').addEventListener('change', (e) => {
@@ -1682,6 +1687,7 @@ function sweepOptions() {
     sideStrakes: o.sideStrakes || 1,
     lap: o.lap || 0,
     lapEdge: o.lapEdge || 'upper',
+    staggerJoins: !!o.staggerJoins,
     sheetLength: o.sheetLength || 96,
     sheetWidth: o.sheetWidth || 48,
     rotations: o.rotations ?? 4,
@@ -2185,6 +2191,7 @@ function refreshAll() {
   $('#in-sidestrakes').value = S.project.output.sideStrakes || 1;
   $('#in-lap').value = formatLength(S.project.output.lap || 0, 'fie');
   $('#in-lapedge').value = S.project.output.lapEdge || 'upper';
+  $('#in-stagger').checked = !!S.project.output.staggerJoins;
   $('#in-sheetlen').value = formatLength(S.project.output.sheetLength || 96, 'fie');
   $('#in-sheetwid').value = formatLength(S.project.output.sheetWidth || 48, 'fie');
   $('#in-rotations').value = String(S.project.output.rotations ?? 4);

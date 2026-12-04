@@ -110,7 +110,8 @@ export function fixesFor(finding, project, opts = {}) {
       kind: 'setting', id: 'stagger',
       label: 'Stagger the joins, even if it costs a piece',
       detail: 'Joins in neighbouring planks are moved apart by a station or more. Where that needs an '
-        + 'extra piece of plywood, it takes one - the trial says how many sheets that costs.',
+        + 'extra piece of plywood, it takes one - the trial says how many sheets that costs. '
+        + 'It is the "Stagger plank joins" box under Planking, so you can switch it back off there.',
       apply: (p) => { p.output.staggerJoins = true; },
     });
   }

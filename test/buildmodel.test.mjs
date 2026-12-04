@@ -620,3 +620,64 @@ test('pins are saved with the project and go out in the Guide and the package', 
   assert.equal(step.state, 'warn', 'an open note is something to deal with');
   assert.ok(step.items.some((i) => /Your note 1: Check the chine here/.test(i.label)));
 });
+
+// ─── the stem post ───────────────────────────────────────────────────────
+
+/** The skiff with its stem raked: head at x = 170, z = 40; foot at x = 160, z = 0. */
+function rakedSkiff() {
+  const p = skiff();
+  const prof = p.views.find((v) => v.type === 'profile');
+  p.curves.find((c) => c.viewId === prof.id && c.name === 'Stem').points =
+    Array.from({ length: 9 }, (_, i) => px(160 + 0.25 * i * 5, i * 5));
+  return p;
+}
+
+test('the stem post stands on the strongback, its top cut to the stem\'s rake', () => {
+  const p = rakedSkiff();
+  const m = buildModel(p, OPTS);
+  const post = m.sources.setup.post;
+  assert.ok(post, 'no stem post in the setup table');
+  const rake = (Math.atan(0.25) * 180) / Math.PI;
+  assert.ok(Math.abs(post.rakeDeg - rake) < 0.5, `rake ${post.rakeDeg}, want ${rake}`);
+  assert.ok(Math.abs(post.bevelDeg - post.rakeDeg) < 1e-9, 'the top is cut square to the stem');
+  // Same arithmetic as the legs: H - z.
+  assert.ok(Math.abs(post.aft - (m.setupHeight - post.za)) < 1e-9);
+  assert.ok(Math.abs(post.fore - (m.setupHeight - post.zf)) < 1e-9);
+  assert.ok(post.fore > post.aft, 'a forward-raked stem head: the post is longer forward');
+  assert.ok(Math.abs(post.head.outer.z - 40) < 0.2, `the head is the top of the stem: ${post.head.outer.z}`);
+
+  const part = m.parts.find((q) => q.kind === 'post');
+  assert.ok(part, 'the Build tab does not stand the post up');
+  assert.ok(part.target.filter((q) => q.z === m.setupHeight).length === 2, 'the post stands on the strongback');
+  const ids = m.steps.map((s) => s.id);
+  assert.ok(ids.indexOf('moulds') < ids.indexOf('post') && ids.indexOf('post') < ids.indexOf('backbone'));
+  assert.match(part.notes[0], /forward of STN 8.*off square/);
+  assert.equal(fitCheck(m).filter((f) => f.check === 'stem-post').length, 0,
+    'the stem head should sit on the post it was worked from');
+});
+
+test('a plumb stem gets a post with a square top', () => {
+  const post = buildModel(skiff(), OPTS).sources.setup.post;
+  assert.ok(post && post.bevelDeg < 0.5, `bevel ${post && post.bevelDeg}`);
+});
+
+test('a stem post cut long or short is caught, by how much', () => {
+  for (const off of [0.5, -0.5]) {
+    const m = buildModel(rakedSkiff(), OPTS);
+    const part = m.parts.find((q) => q.kind === 'post');
+    // Cut the post `off` longer: its end comes down (towards the keel) by that.
+    for (const q of part.end) q.z -= off;
+    const f = fitCheck(m).find((x) => x.check === 'stem-post');
+    assert.ok(f, `a post ${off} out went unreported`);
+    assert.equal(f.level, 'error');
+    assert.ok(Math.abs(f.size - Math.abs(off)) < 0.05, `size ${f.size}`);
+    assert.match(f.title, off > 0 ? /too long/ : /short of its post/);
+    assert.ok(f.parts.includes('stem-post'));
+  }
+});
+
+test('no stem traced: no post, and nothing to check it against', () => {
+  const m = buildModel(skiff({ stem: false }), OPTS);
+  assert.equal(m.sources.setup.post, null);
+  assert.ok(!m.parts.some((q) => q.kind === 'post'));
+});

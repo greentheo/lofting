@@ -300,3 +300,48 @@ export function clipSlab(poly, a, b) {
   };
   return clip(clip(poly, (p) => p.x >= a - 1e-9, at(a)), (p) => p.x <= b + 1e-9, at(b));
 }
+
+/**
+ * The head of the stem: the end that, built upside down, comes down nearest
+ * the strongback and has nothing under it but a post. Worked from the same
+ * timber the stem is cut as (timberFromCurve on the same curve), so the post
+ * the setup table specifies lands on the stem that is actually cut.
+ *
+ * @returns {null | {outer:{x,z}, inner:{x,z}, tangent:{x,z}, rakeDeg, siding}}
+ *   outer   the head corner on the traced stem face
+ *   inner   the head corner on the far side of the timber
+ *   tangent unit vector down the stem from the head
+ *   rakeDeg the stem's lean from upright at the head
+ */
+export function stemHead(project, opts = {}) {
+  const { scale = 1, thickness = 0.75 } = opts;
+  const view = project.views.find((v) => v.type === 'profile');
+  if (!view || !view.calibration.ready) return null;
+  const curve = project.curvesFor(view.id).find((c) => !c.structure && c.points.length >= 2
+    && BACKBONE.find((b) => b.key === 'stem').test.test(c.name));
+  if (!curve) return null;
+  const pts = catmullRom(curve.points, 20).map((p) => {
+    const [x, z] = view.calibration.toReal(p);
+    return { x: x * scale, y: z * scale };
+  });
+  const n = pts.length;
+  const headFirst = pts[0].y >= pts[n - 1].y;
+  const t = thickness * scale;
+  const timber = t > 0 ? timberFromCurve(pts, t, false) : null;
+  const outer = headFirst ? pts[0] : pts[n - 1];
+  const inner = timber ? (headFirst ? timber.outline[2 * n - 1] : timber.outline[n]) : outer;
+  // Down the stem from the head, over a short run so one wobble in the trace
+  // does not set the angle.
+  const k = Math.min(n - 1, 10);
+  const next = headFirst ? pts[k] : pts[n - 1 - k];
+  const dx = next.x - outer.x, dz = next.y - outer.y;
+  const len = Math.hypot(dx, dz) || 1;
+  return {
+    outer: { x: outer.x, z: outer.y },
+    inner: { x: inner.x, z: inner.y },
+    tangent: { x: dx / len, z: dz / len },
+    rakeDeg: (Math.atan2(Math.abs(dx), Math.abs(dz)) * 180) / Math.PI,
+    // The same siding the Build tab gives every centreline timber.
+    siding: Math.max(0.15, thickness * scale * 1.5),
+  };
+}

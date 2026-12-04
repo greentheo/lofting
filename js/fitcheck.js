@@ -68,6 +68,7 @@ export function fitCheck(model, opts = {}) {
   checkBackbone(model, say, fmt, tol);
   checkTimberJoins(model, say, fmt, tol);
   checkStemFit(model, say, fmt, tol);
+  checkStemPost(model, say, fmt, tol);
   checkLaps(model, say, fmt, tol);
   checkGirth(model, say, fmt);
   checkDistortion(model, say, fmt);
@@ -281,6 +282,40 @@ function checkMouldSetup(model, say, fmt, tol) {
       + `the legs as listed, each mould is out by the difference. Legs should be: `
       + `${list.join('; ')}.`,
     at: { x: worst.x, y: worst.sheer.y, z: worst.sheer.z }, parts: moulds.map((m) => m.id) });
+}
+
+// ─── 3a. the stem head on its post ────────────────────────────────────────
+//
+// The post comes out of the setup table's lengths, the stem out of the traced
+// stem line and the backbone thickness. Where the head sits on the post they
+// have to touch: a gap and the head hangs, an overlap and the post shoves the
+// stem off its line.
+function checkStemPost(model, say, fmt, tol) {
+  const post = model.parts.find((p) => p.kind === 'post');
+  if (!post) return;
+  const [a, b] = post.end;
+  const endZ = (x) => a.z + ((x - a.x) * (b.z - a.z)) / (b.x - a.x || 1e-9);
+  const stem = model.parts.filter((p) => p.kind === 'backbone' && p.key === 'stem');
+  const under = stem.flatMap((p) => p.target).filter((q) => q.x >= a.x - 1e-6 && q.x <= b.x + 1e-6);
+  const head = stem.flatMap((p) => p.target).reduce((m, q) => (!m || q.z > m.z ? q : m), null);
+  if (!head) return;
+  const parts = ['stem-post', ...stem.map((p) => p.id)];
+  if (!under.length) {
+    say({ check: 'stem-post', level: 'error', size: Math.min(Math.abs(head.x - a.x), Math.abs(head.x - b.x)),
+      title: 'The stem post misses the stem head',
+      text: 'Stood where the setup table puts it, the post is not under the stem head at all.',
+      at: head, parts });
+    return;
+  }
+  // Positive: the stem runs into the post. Negative: it stops short of it.
+  const d = Math.max(...under.map((q) => q.z - endZ(q.x)));
+  if (Math.abs(d) <= tol) return;
+  say({ check: 'stem-post', level: Math.abs(d) > 0.125 ? 'error' : 'warn', size: Math.abs(d),
+    title: d > 0 ? `The stem post is ${fmt(d)} too long` : `The stem head stops ${fmt(-d)} short of its post`,
+    text: d > 0
+      ? 'Cut to the setup table, the post pushes the stem head off its line by this much.'
+      : 'Cut to the setup table, the post leaves the stem head hanging by this much.',
+    at: head, parts });
 }
 
 // ─── 3b. a mould standing outside the boat ────────────────────────────────
