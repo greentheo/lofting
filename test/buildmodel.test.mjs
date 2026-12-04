@@ -819,3 +819,122 @@ test('the outfit reaches the nest and the PDF, not just the Outfit tab', async (
   assert.ok(blocks.includes('lumber'));
   assert.ok(pdf.manifest.find((b) => b.key === 'lumber').pages.length >= 1);
 });
+
+// ─── frames: moulds left in (phase 2) ─────────────────────────────────────
+
+import { mouldFrames, joggle, offsetInward, girthOf } from '../js/frames.js';
+
+const LAPPED = { ...OPTS, plankThickness: 0.25, sideStrakes: 3, lap: 0.75 };
+const framed = (extra = [], params = {}) => {
+  const p = skiff();
+  p.features = [{ type: 'frames', params }, ...extra];
+  return p;
+};
+
+test('joggle: each plank leans in one thickness, and steps back out at the lap', () => {
+  // A straight vertical side, girth 0..30, three planks 10" wide with 1" laps on their upper edges.
+  const pts = [{ y: 10, z: 0 }, { y: 10, z: 30 }];
+  const at = (g) => ({ y: 10, z: g });
+  const planks = [{ lo: at(0), hi: at(11) }, { lo: at(10), hi: at(21) }, { lo: at(20), hi: at(30) }];
+  const j = joggle(pts, planks, 0.25);
+  assert.equal(j.steps.length, 2, 'one step per lap');
+  assert.deepEqual(j.steps.map((s) => s.s), [11, 21], 'at the top of each lap, where the inner plank ends');
+  // One plank thickness - except under the sheer strake, which stays on the
+  // line so the sheer does not move: there it is deeper by the lap's share.
+  assert.ok(Math.abs(j.steps[0].from - j.steps[0].to - 0.25) < 1e-9, `${j.steps[0].from - j.steps[0].to}`);
+  assert.ok(Math.abs(j.steps[1].from - j.steps[1].to - 0.25 * (1 + 1 / 10)) < 1e-9, `${j.steps[1].from - j.steps[1].to}`);
+  // The joggle is cut INTO the mould: every edge point is on or inside the line (y <= 10).
+  assert.ok(j.edge.every((q) => q.y <= 10 + 1e-9));
+  assert.ok(Math.abs(j.edge.at(-1).y - 10) < 1e-9, 'the sheer strake lies on the line: the sheer stays put');
+});
+
+test('offset inward: a ring of constant width, mitred at a chine', () => {
+  const pts = [{ y: 0, z: 0 }, { y: 20, z: 0 }, { y: 24, z: 20 }];
+  const r = offsetInward(pts, 2);
+  assert.ok(Math.abs(r[0].z - 2) < 1e-9);
+  // The mitre point is 2" from both sides of the chine.
+  const m = r[1];
+  const toSide = Math.abs((pts[2].y - pts[1].y) * (pts[1].z - m.z) - (pts[1].y - m.y) * (pts[2].z - pts[1].z)) / Math.hypot(4, 20);
+  assert.ok(Math.abs(m.z - 2) < 1e-9 && Math.abs(toSide - 2) < 1e-9);
+});
+
+test('moulds left in: joggles at every lap, cut-out line marked, and it all fits the planks', () => {
+  const p = framed([{ type: 'gunwales' }, { type: 'thwarts', params: { seats: [{ name: 'Centre thwart', x: 85, height: 9 }] } }]);
+  const m = buildModel(p, LAPPED);
+  const fs = fitCheck(m).filter((f) => f.check === 'frames');
+  assert.deepEqual(fs.map((f) => f.title), [], 'a clean lapped skiff');
+  const fr = m.sources.frames.frames.get('4');
+  assert.equal(fr.joggle.steps.length, 3, 'four planks, three laps');
+  // One plank thickness, give or take the lap's share where neighbouring planks
+  // are different widths and lean at different angles (the lap bevel takes it).
+  for (const s of fr.joggle.steps) assert.ok(Math.abs(s.from - s.to - 0.25) < 0.25 * 0.75 / 5, `step ${s.from - s.to}`);
+  assert.deepEqual(fr.notches.map((q) => q.name), ['Inwale', 'Riser']);
+
+  // The mould as cut carries the joggles in its outline and the lines on it.
+  const { parts } = collectParts(p, LAPPED);
+  const mould = parts.find((q) => q.id === 'mold-4');
+  assert.ok(mould.leftIn && mould.marks.some((k) => k.label === 'CUT OUT AFTER PLANKING'));
+  assert.ok(mould.marks.some((k) => /notch: riser/.test(k.label || '')));
+  assert.ok(mould.outline.length > fr.smooth.length + 3, 'no joggles in the cut outline');
+
+  // Built: they stay in through the turn, then come out to the line.
+  const ids = m.steps.map((s) => s.id);
+  assert.ok(ids.indexOf('frames') === ids.indexOf('turn') + 1 && ids.indexOf('gunwales') > ids.indexOf('frames'));
+  assert.ok(m.parts.find((q) => q.id === 'mold-4').leftIn);
+});
+
+test('a joggle off the lap is caught - joggles cut for a different lap', () => {
+  const p = framed();
+  const m = buildModel(p, LAPPED);
+  const wrong = collectParts(p, { ...LAPPED, lap: 1.5 }).frames;
+  m.sources.frames = wrong;
+  const f = fitCheck(m).filter((x) => x.check === 'frames');
+  assert.ok(f.length, 'joggles 3/4" off the laps went unreported');
+  assert.ok(f.every((x) => Math.abs(x.size - 0.75) < 0.1), f.map((x) => x.size).join(', '));
+});
+
+test('a cut-out line too close to the planking, or outside the mould, is caught', () => {
+  const p = framed();
+  const near = buildModel(p, LAPPED);
+  const fr = near.sources.frames.frames.get('4');
+  const out = (k) => fr.cut.forEach((q) => { if (q.y > 1e-6 && q.z < fr.topV - 1e-6) q.y += k; });
+  out(1.5);
+  assert.ok(fitCheck(near).some((x) => x.check === 'frames' && /wide once cut out/.test(x.title)));
+  out(3);
+  assert.ok(fitCheck(near).some((x) => x.check === 'frames' && x.level === 'error' && /outside the mould/.test(x.title)));
+});
+
+test('modes: a mould left solid, and one solid below a seat', () => {
+  const p = framed([], { moulds: { 3: { mode: 'solid' }, 5: { mode: 'below', height: 10 } } });
+  const { frames } = collectParts(p, LAPPED);
+  assert.equal(frames.frames.get('3').cut.length, 0);
+  const below = frames.frames.get('5');
+  assert.ok(Math.abs(below.cut[0].z - (below.keelV + 10)) < 1e-9 && below.cut[0].y === 0, 'cut starts 10" up, on the centreline');
+  assert.ok(frames.frames.get('5').area > frames.frames.get('4').area, 'a bulkhead below weighs more than a ring');
+});
+
+test('no plank thickness: moulds left in are flagged, not quietly cut a plank too big', () => {
+  const f = fitCheck(buildModel(framed(), { ...LAPPED, plankThickness: 0 })).find((x) => x.check === 'frames');
+  assert.ok(f && /plank thickness/.test(f.title));
+});
+
+test('frames weigh something, and only when they stay in', () => {
+  const bare = hullWeight(skiff(), LAPPED), withFrames = hullWeight(framed(), LAPPED);
+  assert.ok(withFrames.framesLb > 2 && withFrames.bare > bare.bare + 2, `frames ${withFrames.framesLb} lb`);
+  assert.equal(bare.framesLb, 0);
+});
+
+test('a plank run out to nothing at a station gets no joggle, not one as deep as the frame', () => {
+  // At the bow the bottom plank can come down to a sliver between the keel and
+  // the chine. Found on the Pooduck: a 0.12" wide plank leant one thickness
+  // across its width cut a 1.9" joggle.
+  const pts = [{ y: 0, z: 0 }, { y: 0.1, z: 0.1 }, { y: 10, z: 20 }];
+  const g = (s) => { const q = { y: 0.1 + (9.9 * (s - 0.1414)) / 22.36, z: 0.1 + (19.9 * (s - 0.1414)) / 22.36 }; return q; };
+  const planks = [{ lo: { y: 0, z: 0 }, hi: g(0.9) }, { lo: { y: 0.1, z: 0.1 }, hi: g(11) }, { lo: g(10.25), hi: { y: 10, z: 20 } }];
+  const j = joggle(pts, planks, 0.25);
+  assert.ok(j.maxDepth < 0.25 * 2, `deepest joggle ${j.maxDepth.toFixed(3)}"`);
+  // It lies flat under the plank above, one thickness in, and still gets the step its lap needs.
+  assert.ok(j.planks[0].runOut && !j.planks[1].runOut);
+  assert.equal(j.steps.length, 2);
+  assert.ok(Math.abs(j.steps[0].from - 0.25) < 1e-9 && Math.abs(j.steps[0].s - 0.9) < 0.01);
+});

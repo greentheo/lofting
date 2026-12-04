@@ -471,6 +471,44 @@ longer than 16 feet. Every part has its own step in the build, after the
 turnover. Its weight counts in the Float tab. The PDF and the .zip get a
 lumber section (`tables/stock-list.csv`).
 
+### Frames: the moulds left in
+
+The simplest framing there is: the moulds you planked over stay in the boat.
+Switch on **Frames** in the Outfit tab and each mould changes in two ways:
+
+- **Joggles, cut with the mould.** A lapstrake hull is not smooth inside. Each
+  plank's lower edge rests on the outside of the plank below, so its inside
+  face leans in by one plank thickness across its width, then steps back out
+  at the next lap. A smooth mould touches each plank along one edge only. A
+  frame that has to bear on every plank is notched to that sawtooth, so each
+  plank drops into its own step as you hang it.
+  - The mould line is taken to pass through each plank's **lower** edge (the
+    visible seam, where clinker lines are drawn).
+  - The sheer strake lies on the line, so the sheer stays where the plan puts
+    it.
+  - Steps are one plank thickness, give or take the lap's share where two
+    neighbouring planks lean at different angles. The lap bevel takes the
+    difference.
+  - Where a plank has run out to a sliver (a bottom plank at the bow), it lies
+    flat under the plank above instead of leaning across nothing.
+- **Cut-out lines, marked and not cut.** You need the whole mould for planking.
+  Once the hull is planked, saw out the middle to the marked line. That leaves
+  a ring (2″ wide by default, measured inside the deepest joggle), a floor
+  across the keel and a knee at the sheer. Notches are marked wherever an
+  inwale or a riser crosses the frame. You can set each mould to be a ring,
+  left solid, or solid below a height (a bulkhead under a seat).
+
+In the Build tab the moulds turn over with the hull, while their legs stay on
+the strongback. The next step cuts them out to frames. Two checks:
+- **Joggles:** every lap has a step where the plank, as cut, actually crosses
+  the mould.
+- **Cut-out line:** it stays a full ring width inside the planking, and inside
+  the mould.
+
+The frames' weight counts in the Float tab. Set the plank thickness: without
+it the moulds are cut to the outside of the planking, and a mould left in
+would be a plank thickness too big. The Build tab says so.
+
 ### The transom
 
 A raked transom is **foreshortened in every view on the plan** — the body plan
@@ -1049,9 +1087,10 @@ npm run serve
 
 ## Not there yet
 
-- **The rest of the outfit.** Gunwales, breasthook, quarter knees, thwarts and
-  risers are in (the Outfit tab). Frames, buoyancy, rowing and the rig are
-  not yet; DESIGN-SPEC.md has the order.
+- **The rest of the outfit.** Gunwales, breasthook, quarter knees, thwarts,
+  risers and moulds left in as frames are in (the Outfit tab). Sawn frames at
+  any position, steam-bent ribs, floors, buoyancy, rowing and the rig are not
+  yet; DESIGN-SPEC.md has the order.
 - **Laps in 3D.** Every lapstrake plank is developed on the mould line, so in
   the Build view the thick planks pass through each other at a lap rather than
   the upper one riding outside the lower. The cut shapes are right; the picture

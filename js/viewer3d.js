@@ -133,6 +133,8 @@ export function createViewer(host, cb = {}) {
       if (!entry) continue;
       parts.set(part.id, entry);
       (isJig(part) ? jig : hull).add(entry.group);
+      // A mould left in turns over with the hull; its legs stay on the strongback.
+      if (entry.legs) jig.add(entry.legs);
     }
     makeOverlays();
 
@@ -169,7 +171,8 @@ export function createViewer(host, cb = {}) {
     update(true);
   }
 
-  const isJig = (p) => p.kind === 'strongback' || p.kind === 'mold' || p.kind === 'post';
+  const isJig = (p) => p.kind === 'strongback' || (p.kind === 'mold' && !p.leftIn) || p.kind === 'post';
+  const isMould = (p) => p.kind === 'mold' || p.kind === 'frame';
 
   function material(color, opts = {}) {
     return new THREE.MeshStandardMaterial({ color, roughness: 0.8, metalness: 0, side: THREE.DoubleSide, ...opts });
@@ -331,12 +334,12 @@ export function createViewer(host, cb = {}) {
     const d = part.thickness || 0.5;
     const geo = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false });
     geo.translate(0, 0, -d / 2);
-    const mesh = new THREE.Mesh(geo, material(part.kind === 'mold' ? COLORS.mold
+    const mesh = new THREE.Mesh(geo, material(isMould(part) ? COLORS.mold
       : part.kind === 'post' ? COLORS.leg : COLORS.backbone,
-      part.kind === 'mold' ? { transparent: true, opacity: 0.92 } : {}));
+      isMould(part) ? { transparent: true, opacity: 0.92 } : {}));
     mesh.matrixAutoUpdate = false;
     const dx = part.target[0].x - part.flat[0].u, dz = part.target[0].z - part.flat[0].v;
-    if (part.kind === 'mold') {
+    if (isMould(part)) {
       // (u, v, w) on the mould -> (x + w, u, v + shift) on the boat.
       mesh.matrix.set(0, 0, 1, part.x, 1, 0, 0, 0, 0, 1, 0, part.target[0].z - part.flat[0].v, 0, 0, 0, 1);
     } else {
@@ -345,14 +348,16 @@ export function createViewer(host, cb = {}) {
     }
     group.add(mesh); entry.meshes.push(mesh);
 
-    if (part.kind === 'mold') {
+    if (isMould(part)) {
+      const legs = part.leftIn ? new THREE.Group() : group;
       for (const leg of part.legs || []) {
         const h = leg.z0 - leg.z1;
         const lw = Math.max(0.15, M.beam * 0.035);
         const lm = new THREE.Mesh(new THREE.BoxGeometry(lw, lw, h), material(COLORS.leg));
         lm.position.set(leg.x, leg.y, (leg.z0 + leg.z1) / 2);
-        group.add(lm);
+        legs.add(lm);
       }
+      if (legs !== group) entry.legs = legs;
       const keelZ = Math.min(...part.target.map((q) => q.z));
       const s = sprite(part.label, M.beam * 0.11);
       s.position.set(part.x, 0, keelZ - M.beam * 0.18);
@@ -502,10 +507,14 @@ export function createViewer(host, cb = {}) {
         // Moulds go up one after another; both sides of a plank go on together.
         const stagger = e.part.kind === 'panel' ? 0 : (J > 1 ? (0.5 * j) / (J - 1) : 0);
         const local = e.part.kind === 'panel' ? p : clamp01((p - stagger) / 0.5);
+        // A mould left in is gone once its frame is cut out of it.
+        const cutK = e.part.cutAt ? steps.findIndex((q) => q.id === e.part.cutAt) : -1;
         const hidden = local <= 0
           || (state.oneSide && e.part.side === 'stbd')
-          || (!state.moulds && (e.part.kind === 'mold' || e.part.kind === 'post'));
+          || (cutK >= 0 && stepProgress(cutK) > 0)
+          || (!state.moulds && (isMould(e.part) || e.part.kind === 'post'));
         e.group.visible = !hidden;
+        if (e.legs) e.legs.visible = local > 0 && state.moulds;
         if (hidden) return;
 
         if (e.part.kind === 'panel') {
@@ -541,6 +550,8 @@ export function createViewer(host, cb = {}) {
     const d = M.beam * 1.4;
     if (part.kind === 'transom') return new THREE.Vector3(-d, 0, -d * 0.4);
     if (part.kind === 'strongback' || part.kind === 'post') return new THREE.Vector3(0, 0, d * 0.6);
+    // A frame is what is left of its mould: it does not fly in, it is just there.
+    if (part.kind === 'frame') return new THREE.Vector3();
     // The outfit goes in once the hull is right way up: in from above.
     if (part.outfit) return new THREE.Vector3(0, 0, d);
     return new THREE.Vector3(0, 0, -d);
@@ -548,7 +559,7 @@ export function createViewer(host, cb = {}) {
 
   function explodeOffset(part) {
     const d = M.beam * 0.9;
-    if (part.kind === 'mold' || part.kind === 'strongback' || part.kind === 'post') return new THREE.Vector3();
+    if (isMould(part) || part.kind === 'strongback' || part.kind === 'post') return new THREE.Vector3();
     if (part.kind === 'transom') return new THREE.Vector3(-d, 0, 0);
     if (part.outfit) return new THREE.Vector3(0, 0, d * 0.7);
     if (part.kind === 'backbone') {

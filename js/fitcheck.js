@@ -75,6 +75,7 @@ export function fitCheck(model, opts = {}) {
   checkButts(model, say);
   checkUncut(model, say);
   checkOutfit(model, say, fmt, tol);
+  checkFrames(model, say, fmt, tol);
 
   const rank = { error: 0, warn: 1, note: 2 };
   return out.sort((a, b) => rank[a.level] - rank[b.level] || b.size - a.size);
@@ -664,6 +665,76 @@ function checkOutfit(model, say, fmt, tol) {
         + 'from the hull sections; the planks are developed between the landings - where they disagree, '
         + 'scribe the part to the boat.',
       at: worst.at, parts: [part.id] });
+  }
+}
+
+// ─── moulds left in as frames ────────────────────────────────────────────
+//
+// The joggles are worked out by frames.js from girths along the mould line;
+// the planks they must meet are the panels as the package cuts them. Every
+// plank's upper edge (but the sheer strake's) is a lap, and needs a step in
+// the frame right there. The cut-out line is checked against the station's
+// own section: never closer to the planking than the ring width, and inside
+// the mould.
+function checkFrames(model, say, fmt, tol) {
+  const fr = model.sources?.frames;
+  if (!fr) return;
+  for (const f of fr.findings) say({ parts: [], ...f });
+  const limit = Math.max(tol, 1 / 16);
+  const ring = fr.ring ?? 2;
+  const sections = new Map((model.sources.half || []).map((s) => [String(s.station), s]));
+  const panels = model.parts.filter((p) => p.kind === 'panel' && p.side === 'port');
+  const top = Math.max(-1, ...panels.map((p) => p.order));
+  for (const frame of model.parts.filter((p) => p.kind === 'frame')) {
+    const F = fr.frames.get(String(frame.station));
+    if (!F) continue;
+    // 1. a step at every lap
+    const steps = F.joggle.steps;
+    let worst = { d: 0, at: null, plank: null };
+    if (F.joggle.planks.length) {
+      for (const p of panels) {
+        if (p.order === top) continue;
+        const i = (p.stations || []).findIndex((n) => String(n) === String(frame.station));
+        if (i < 0) continue;
+        const e = p.target[p.rungs + i];
+        const d = Math.min(Infinity, ...steps.map((q) => Math.hypot(q.at.y - e.y, q.at.z - e.z)));
+        if (d > worst.d) worst = { d, at: { x: frame.x, y: e.y, z: e.z + (frame.shift || 0) }, plank: p.strake };
+      }
+    }
+    if (worst.d > limit) {
+      say({ check: 'frames', level: worst.d > 0.25 ? 'error' : 'warn', size: worst.d,
+        title: `${frame.label}: the joggle for the ${worst.plank} plank's lap is ${Number.isFinite(worst.d) ? fmt(worst.d) + ' off it' : 'missing'}`,
+        text: 'Where a plank laps over the one below, the mould left in needs a step so the plank underneath '
+          + 'bears on it. This step is not where the plank, as cut, crosses the mould: the plank would ride on '
+          + 'the corner of the step instead of lying in it.',
+        at: worst.at, parts: [frame.id, `mold-${frame.id.slice(6)}`] });
+    }
+    // 2. the cut-out line: a full ring's width inside the planking, and inside the mould
+    const sec = sections.get(String(frame.station));
+    if (!sec || !F.cut.length) continue;
+    const S = sec.points.map((q) => ({ y: q.y, s: q.z }));
+    const M = F.edge.map((q) => ({ y: q.y, s: q.z })).concat([{ y: 0, s: F.topV }, { y: 0, s: F.keelV }]);
+    let thin = { d: Infinity, at: null }, outside = null;
+    for (const q of F.cut) {
+      if (Math.abs(q.y) < 1e-6 || Math.abs(q.z - F.topV) < 1e-6) continue;     // centreline and head
+      const p = { y: q.y, s: q.z };
+      const d = distToPolyline(p, S);
+      if (d < thin.d) thin = { d, at: q };
+      if (!pointInPolygon(p, M)) outside = q;
+    }
+    if (outside) {
+      say({ check: 'frames', level: 'error', size: ring,
+        title: `${frame.label}: the cut-out line runs outside the mould`,
+        text: 'Cut to it, the frame would be cut through. The line is worked out inward from the planking; '
+          + 'this one has gone the other way.',
+        at: { x: frame.x, y: outside.y, z: outside.z + (frame.shift || 0) }, parts: [frame.id] });
+    } else if (thin.d < ring - limit) {
+      say({ check: 'frames', level: 'warn', size: ring - thin.d,
+        title: `${frame.label} is only ${fmt(thin.d)} wide once cut out`,
+        text: `The frame is meant to be ${fmt(ring)} wide inside the planking; at this point the cut-out line `
+          + 'comes closer. Saw outside the line here.',
+        at: { x: frame.x, y: thin.at.y, z: thin.at.z + (frame.shift || 0) }, parts: [frame.id] });
+    }
   }
 }
 

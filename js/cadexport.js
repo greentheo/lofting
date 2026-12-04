@@ -11,7 +11,8 @@ import { usableStock } from './nesting.js';
 import { expandTransom, endSections } from './transom.js';
 import { backboneParts } from './backbone.js';
 import { strongbackTable, moldSetupNotes, stationLabel } from './setup.js';
-import { buildOutfit } from './outfit.js';
+import { buildOutfit, featureParams } from './outfit.js';
+import { mouldFrames, mouldFull } from './frames.js';
 import { formatLength } from './units.js';
 import { namePlacement, notePlacements, markPlacements } from './labels.js';
 
@@ -392,7 +393,48 @@ export function collectParts(project, opts = {}) {
   // plywood parts are cut like any other part; its lumber is the stock list.
   const outfit = buildOutfit(project, planked, settings);
   parts.push(...outfit.sheet);
-  return { parts, planking, sections, transom, setup, planked, outfit };
+
+  // Moulds left in as frames: cut with joggles at the laps, marked with the
+  // lines to cut them out along once the hull is planked.
+  const fp = featureParams(project, 'frames');
+  let frames = null;
+  if (fp) {
+    const sticks = outfit.model.filter((q) => q.kind === 'stick' && q.side === 'port'
+      && /inwale|riser/.test(q.id));
+    frames = mouldFrames(half, planking, settings, fp, sticks);
+    for (const part of parts) {
+      const fr = part.kind === 'mold' && frames.frames.get(String(part.station));
+      if (fr) leaveIn(part, fr, settings, fp);
+    }
+  }
+  return { parts, planking, sections, transom, setup, planked, outfit, frames };
+}
+
+/** A mould part, cut to stay in: joggled edge, cut-out and notch lines marked. */
+function leaveIn(part, fr, settings, fp) {
+  const half = (q) => ({ u: q.y, v: q.z });
+  const both = (line) => (settings.mirror ? [line.map(half), line.map((q) => ({ u: -q.y, v: q.z })).reverse()] : [line.map(half)]);
+  const e = fr.edge, last = e[e.length - 1];
+  part.outline = settings.mirror
+    ? mouldFull(fr)
+    : [...e.map(half), { u: last.y, v: fr.topV }, { u: 0, v: fr.topV }, { u: 0, v: e[0].z }];
+  const segs = (line, label) => {
+    const out = [];
+    for (let i = 0; i + 1 < line.length; i++) out.push({ a: line[i], b: line[i + 1], ...(i === Math.floor((line.length - 1) / 2) && label ? { label } : {}) });
+    return out;
+  };
+  for (const line of fr.cut.length ? both(fr.cut) : []) part.marks.push(...segs(line, 'CUT OUT AFTER PLANKING'));
+  for (const nt of fr.notches) {
+    for (const line of both(nt.pts)) part.marks.push(...segs(line, `notch: ${nt.name.toLowerCase()}`));
+  }
+  const us = part.outline.map((q) => q.u), vs = part.outline.map((q) => q.v);
+  part.length = Math.max(...us) - Math.min(...us);
+  part.width = Math.max(...vs) - Math.min(...vs);
+  part.leftIn = true;
+  part.frameArea = (settings.mirror ? 2 : 1) * fr.area;
+  part.frameThickness = fp.thickness;
+  part.notes = [...(part.notes || []),
+    `stays in: ${fr.joggle.steps.length} joggles; ${fr.cut.length ? "cut out after planking" : fr.note}`];
 }
 
 const partLayer = (part) => (part.kind === 'mold' ? 'MOLD'

@@ -18,6 +18,24 @@
 import { hullQuery } from './hullquery.js';
 
 export const FEATURES = {
+  frames: {
+    name: 'Frames: moulds left in',
+    note: 'The moulds the hull is planked over stay in the boat. They are cut with joggles - a step '
+      + 'at every lap - so each plank bears on them all round, and marked with cut-out lines you '
+      + 'saw to by hand once the hull is planked: a ring inside the planking, a floor across the keel '
+      + 'and a knee at the sheer, with notches where the inwale and risers cross.',
+    defaults: () => ({ joggles: true, ring: 2, floor: 4, knee: 3, thickness: 0.75, moulds: {} }),
+    fields: [
+      { key: 'joggles', label: 'Joggles at the laps', kind: 'bool' },
+      { key: 'ring', label: 'Frame width inside the planking', kind: 'length' },
+      { key: 'floor', label: 'Floor depth above the keel', kind: 'length' },
+      { key: 'knee', label: 'Knee at the sheer', kind: 'length' },
+      { key: 'thickness', label: 'Mould stock thickness', kind: 'length' },
+    ],
+    why: { ring: '2″ of ¾″ ply is a usual sawn-frame width for a 12–16′ boat',
+           floor: 'a floor about twice the frame width ties the two sides across the keel',
+           thickness: '¾″ ply, for moulds that stay in' },
+  },
   gunwales: {
     name: 'Gunwales: inwale and outwale',
     note: 'A strip along the sheer inside the planking (inwale) and outside it (outwale). '
@@ -70,7 +88,7 @@ export const FEATURES = {
   },
 };
 
-export const FEATURE_ORDER = ['gunwales', 'breasthook', 'quarterKnees', 'thwarts'];
+export const FEATURE_ORDER = ['frames', 'gunwales', 'breasthook', 'quarterKnees', 'thwarts'];
 
 /** The feature of a type in a project, with its defaults filled in, or null if off. */
 export function featureParams(project, type) {

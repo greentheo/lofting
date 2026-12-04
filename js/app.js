@@ -21,6 +21,7 @@ import { fixesFor, trialFix, findingKey, pinWhere } from './fixes.js';
 import { stationLabel } from './setup.js';
 import { hydroReport } from './hydro.js';
 import { FEATURES, FEATURE_ORDER, featureParams } from './outfit.js';
+import { MOULD_MODES } from './frames.js';
 import { stockList, feet } from './stock.js';
 import { norm, sub, dist, add, mul, dot, controlTangents } from './geom.js';
 
@@ -2166,6 +2167,37 @@ function renderOutfit() {
         const why = def.why?.[fld.key];
         card.append(el('label', { class: 'field' }, el('span', { text: fld.label + (why ? ` — ${why}` : '') }), input));
       }
+      if (type === 'frames') {
+        // Each mould its own way: a ring, left solid, or solid below a seat.
+        const list = el('div', { class: 'seats' });
+        const setMould = (name, change) => setFeature(type, (f) => {
+          f.params = f.params || {};
+          f.params.moulds = { ...(f.params.moulds || {}) };
+          f.params.moulds[name] = change({ ...(f.params.moulds[name] || {}) });
+        });
+        for (const st of S.project.stations) {
+          const cur = params.moulds?.[st.name] || {};
+          const mode = cur.mode || 'ring';
+          const sel = el('select', { onchange: (e) => setMould(st.name, (m) => ({ ...m, mode: e.target.value })) },
+            ...Object.entries(MOULD_MODES).map(([k, label]) => el('option', { value: k, text: label })));
+          sel.value = mode;
+          const row = el('div', { class: 'field row seat-row' },
+            el('label', {}, el('span', { text: stationLabel(st.name) }), sel));
+          if (mode === 'below') {
+            row.append(el('label', {}, el('span', { text: 'Solid up to, above keel' }), el('input', { type: 'text',
+              value: small(cur.height ?? 9),
+              onchange: (e) => {
+                const n = parseLength(e.target.value);
+                if (Number.isFinite(n) && n > 0) setMould(st.name, (m) => ({ ...m, height: n }));
+              } })));
+          }
+          list.append(row);
+        }
+        card.append(el('h5', { text: 'Each mould' }), list,
+          el('p', { class: 'note', text: 'The joggles are cut with the mould, before planking; the rest is only '
+            + 'marked. Solid below a height is a bulkhead under a seat - sealed, the space under the seat '
+            + 'becomes a buoyancy tank. Set the plank thickness in the CAD tab: the joggles are that deep.' }));
+      }
       if (type === 'thwarts') {
         const seats = params.seats || [];
         const list = el('div', { class: 'seats' });
@@ -2315,9 +2347,10 @@ function renderFloat() {
       ? `Hull weight set to ${lb(r.hull)}. The estimate from the cut parts would be ${lb(w.total)}.`
       : `${w.outfitted ? 'Hull and outfit' : 'Bare hull'} about ${lb(w.total)}: planking and transom `
         + `${Math.round(w.shellLb)} lb (${L(w.ply)} ply), keel and stem ${Math.round(w.timberLb)} lb, `
-        + (w.outfitLb > 0 ? `outfit ${Math.round(w.outfitLb)} lb, ` : '')
+        + (w.framesLb > 0 ? `frames ${Math.round(w.framesLb)} lb, ` : '')
+        + (w.outfitLb - (w.framesLb || 0) > 0.5 ? `outfit ${Math.round(w.outfitLb - (w.framesLb || 0))} lb, ` : '')
         + `plus ${Math.round(w.allowance * 100)}% for glue, fastenings and paint.`)
-      + ` Not counted yet: ${w.outfitted ? 'anything not in the Outfit tab - frames, ' : 'the outfit (add it in the Outfit tab), frames, '}`
+      + ` Not counted yet: ${w.outfitted ? `anything not in the Outfit tab - ${w.framesLb > 0 ? '' : 'frames, '}` : 'the outfit (add it in the Outfit tab), frames, '}`
       + 'buoyancy, spars. Weigh the real hull and type it in when you can.' }));
 
   // ── conditions ──

@@ -229,8 +229,10 @@ export function hullWeight(project, settings = {}, opts = {}) {
   const { parts, outfit } = collectParts(project, { ...settings, mirror: false });
   const siding = Math.max(0.15, (settings.backboneThickness ?? 0.75) * scale * 1.5);
   const lines = [];
-  let shell = 0, timber = 0, knees = 0;
+  let shell = 0, timber = 0, knees = 0, frames = 0;
   for (const p of parts) {
+    // Moulds left in: the frame once cut out, in the mould stock.
+    if (p.kind === 'mold' && p.leftIn) frames += (p.frameArea || 0) * (p.qty || 1) * (p.frameThickness || 0.75) * scale;
     const area = outlineArea(p.outline || []) * (p.qty || 1);
     if (!area) continue;
     if (p.kind === 'panel' || p.kind === 'transom') {
@@ -248,12 +250,14 @@ export function hullWeight(project, settings = {}, opts = {}) {
   const kneesLb = ((knees * ply) / IN3_PER_FT3) * plyDensity;
   const stickIn3 = (outfit?.stock || []).reduce((s, q) => s + q.t * q.w * q.length * q.qty, 0);
   const sticksLb = (stickIn3 / IN3_PER_FT3) * timberDensity;
-  const outfitLb = kneesLb + sticksLb;
+  const framesLb = (frames / IN3_PER_FT3) * plyDensity;
+  const outfitLb = kneesLb + sticksLb + framesLb;
   const bare = shellLb + timberLb + outfitLb;
   lines.push({ what: 'planking and transom', area: shell, thickness: ply, lb: shellLb });
   lines.push({ what: 'keel, stem and outer keel', area: timber, thickness: siding, lb: timberLb });
-  if (outfitLb > 0) lines.push({ what: 'outfit: gunwales, knees, seats, risers', lb: outfitLb });
-  return { shellLb, timberLb, outfitLb, bare, total: bare * (1 + allowance), allowance, ply, lines,
+  if (framesLb > 0) lines.push({ what: 'frames: moulds left in', lb: framesLb });
+  if (outfitLb - framesLb > 0) lines.push({ what: 'outfit: gunwales, knees, seats, risers', lb: outfitLb - framesLb });
+  return { shellLb, timberLb, outfitLb, framesLb, bare, total: bare * (1 + allowance), allowance, ply, lines,
            outfitted: (outfit?.features || []).length > 0 };
 }
 

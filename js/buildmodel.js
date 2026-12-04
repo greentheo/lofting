@@ -22,6 +22,8 @@ import { stationLabel, stemPostText } from './setup.js';
 import { formatLength } from './units.js';
 import { usableStock } from './nesting.js';
 import { stripTriangles } from './fold.js';
+import { mouldFull, frameFull } from './frames.js';
+import { featureParams } from './outfit.js';
 
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 
@@ -83,7 +85,7 @@ export function buildModel(project, opts = {}) {
   // Exactly what the package cuts. The model is not allowed its own idea of
   // the boat: if the 3D view and the cut sheets were built by different code,
   // a fit in 3D would prove nothing about the plywood.
-  const { planking, transom, setup, planked, outfit } = collectParts(project, settings);
+  const { planking, transom, setup, planked, outfit, frames } = collectParts(project, settings);
   const half = prepareSections(project, { ...settings, mirror: false });
   const ends = endSections(project, { scale, plankThickness: settings.plankThickness });
 
@@ -124,7 +126,9 @@ export function buildModel(project, opts = {}) {
     const right = pts.map((p) => ({ u: p.y, v: p.z }));
     const left = pts.slice().reverse().filter((p) => Math.abs(p.y) > 1e-9)
       .map((p) => ({ u: -p.y, v: p.z }));
-    const outline = dedupe([...right, { u: last.y, v: topV }, { u: -last.y, v: topV }, ...left]);
+    // A mould that stays in is cut with its joggles, so it stands up with them.
+    const fr = frames?.frames.get(String(s.station));
+    const outline = fr ? mouldFull(fr) : dedupe([...right, { u: last.y, v: topV }, { u: -last.y, v: topV }, ...left]);
 
     // A mould stands where its LEGS put it, not where its shape says. The leg
     // length is worked out by the setup table, the shape by the section and
@@ -143,7 +147,21 @@ export function buildModel(project, opts = {}) {
       sheer: { y: last.y, z: last.z + shift },
       legs: row ? [1, -1].map((sg) => ({ x: s.x, y: sg * last.y * 0.85, z0: H, z1: topV + shift })) : [],
       side: null,
+      ...(fr ? { leftIn: true, cutAt: 'frames' } : {}),
     });
+    // Once the hull is turned over, the middle comes out to the marked line.
+    if (fr) {
+      const flat = frameFull(fr);
+      parts.push({
+        id: `frame-${slug(s.station)}`, kind: 'frame', name: `Frame ${s.station}`,
+        label: stationLabel(s.station), station: s.station, x: s.x,
+        notes: [fr.cut.length ? `cut out: ${fr.note}` : fr.note,
+                ...(fr.notches.length ? [`notched for ${fr.notches.map((q) => q.name.toLowerCase()).join(' and ')}`] : [])],
+        flat, target: flat.map((q) => ({ x: s.x, y: q.u, z: q.v + shift })),
+        thickness: Math.max(0.1, (frames && featureParams(project, 'frames')?.thickness || 0.75) * scale),
+        notches: fr.notches, cut: fr.cut, shift, side: null,
+      });
+    }
   }
 
   // ── the stem post ────────────────────────────────────────────────────
@@ -298,7 +316,8 @@ export function buildModel(project, opts = {}) {
     push(`plank-${slug(s.name)}`, `Plank ${order + 1}: the ${pretty} plank, port and starboard`, list);
   });
   push('structure', 'Outer keel / skeg', ids((p) => p.kind === 'backbone' && p.structure));
-  push('turn', 'Off the moulds and turned over', [], { always: true, turn: true });
+  push('turn', frames ? 'Turned over, the moulds staying in' : 'Off the moulds and turned over', [], { always: true, turn: true });
+  push('frames', 'Moulds cut out to the marked lines: frames', ids((p) => p.kind === 'frame'));
   push('knees', 'Breasthook and quarter knees', ids((p) => p.outfit && p.step === 'knees'));
   push('gunwales', 'Inwales and outwales, laminated along the sheer', ids((p) => p.outfit && p.step === 'gunwales'));
   push('risers', 'Risers along each side', ids((p) => p.outfit && p.step === 'risers'));
@@ -320,7 +339,7 @@ export function buildModel(project, opts = {}) {
     plankShown, plankNominal: !(settings.plankThickness > 0),
     // What the checks need, straight from the code paths that made the parts.
     sources: { planking, transom, setup, ends, timbers, half: stations,
-               planked, outfit },
+               planked, outfit, frames },
   };
 }
 
