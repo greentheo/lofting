@@ -14,6 +14,7 @@ import { strongbackTable, moldSetupNotes, stationLabel } from './setup.js';
 import { buildOutfit, featureParams } from './outfit.js';
 import { mouldFrames, mouldFull } from './frames.js';
 import { planFloors, buildFloors } from './floors.js';
+import { planTanks, buildTanks, framesWithTanks } from './buoyancy.js';
 import { formatLength } from './units.js';
 import { namePlacement, notePlacements, markPlacements } from './labels.js';
 
@@ -400,8 +401,10 @@ export function collectParts(project, opts = {}) {
   // Floors first: their level is the frames' floor height too.
   const timbers = backboneParts(project, { scale: settings.scale, thickness: settings.backboneThickness ?? 0.75,
                                            maxLength: usableStock(settings).length });
-  const floorPlan = planFloors(project, half, planking, settings, timbers);
-  const fp = featureParams(project, 'frames');
+  // Tanks next: a bulkhead station's mould, if it stays in, is solid below the tank top.
+  const tankPlan = outfit.hq ? planTanks(project, half, settings, outfit.hq) : null;
+  const fp = framesWithTanks(featureParams(project, 'frames'), tankPlan);
+  const floorPlan = planFloors(project, half, planking, settings, timbers, fp);
   let frames = null;
   if (fp) {
     const sticks = outfit.model.filter((q) => q.kind === 'stick' && q.side === 'port'
@@ -412,8 +415,17 @@ export function collectParts(project, opts = {}) {
       if (fr) leaveIn(part, fr, settings, fp);
     }
   }
+  let tanks = null;
+  if (tankPlan) {
+    tanks = buildTanks(project, tankPlan, frames, outfit.hq, settings, planking, timbers);
+    for (const k of ['sheet', 'stock', 'model', 'findings']) outfit[k].push(...tanks[k]);
+    parts.push(...tanks.sheet);
+    outfit.tanks = tankPlan.tanks;
+  }
   if (floorPlan && outfit.hq) {
-    const fl = buildFloors(project, floorPlan, frames, outfit.hq, settings);
+    const bulkheads = (tankPlan?.tanks || []).filter((t) => t.bulkhead && !t.bulkhead.frame)
+      .map((t) => ({ x: t.x, station: t.station }));
+    const fl = buildFloors(project, floorPlan, frames, outfit.hq, settings, bulkheads);
     for (const k of ['sheet', 'stock', 'model', 'findings']) outfit[k].push(...fl[k]);
     parts.push(...fl.sheet);
     outfit.floors = floorPlan;

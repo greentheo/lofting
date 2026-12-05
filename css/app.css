@@ -286,3 +286,27 @@ input.needs::placeholder { color: var(--warn); opacity: .75; }
 .seat-row { align-items: end; gap: 6px; }
 .seat-row input { width: 100%; }
 #outfit-stock table td:last-child { font-size: 11px; white-space: normal; min-width: 22ch; text-align: left; }
+
+/* Float tab: pass / not-yet checks, totals, the righting-arm chart */
+ul.checks { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; }
+ul.checks li { padding: 6px 8px; border-radius: var(--radius); background: var(--panel-2); border-left: 3px solid var(--line); }
+ul.checks li.ok { border-left-color: var(--ok); }
+ul.checks li.warn { border-left-color: var(--warn); }
+ul.checks .mark { font-weight: 700; }
+ul.checks li.ok .mark { color: var(--ok); }
+ul.checks li.warn .mark { color: var(--warn); }
+tr.total td { font-weight: 600; border-top: 1px solid var(--line); }
+.gz { margin: 8px 0; position: relative; }
+.gz-title { font-size: 12px; color: var(--dim); margin-bottom: 2px; }
+.gz-chart { width: 100%; max-width: 420px; display: block; }
+.gz-grid { stroke: var(--line); stroke-width: 1; opacity: .6; }
+.gz-zero { stroke: var(--dim); stroke-width: 1; }
+.gz-tick { fill: var(--dim); font-size: 9px; }
+.gz-label { fill: var(--ink); font-size: 9px; }
+.gz-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.gz-line.gz-past { opacity: .35; stroke-dasharray: 3 3; }
+.gz-flood { stroke: var(--warn); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.gz-cross { stroke: var(--dim); stroke-width: 1; }
+.gz-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.gz-tip { font-size: 12px; color: var(--ink); min-height: 1.2em; }
+.gz details { margin-top: 4px; font-size: 12px; }

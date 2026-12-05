@@ -8,8 +8,9 @@ the build and weight in the Float tab.
 
 Status: **reviewed 2026-12-04; decisions in section 10, folded in below.** Phase 0 (hydrostatics, the Float tab)
 and phase 1 (gunwales, breasthook, quarter knees, thwarts and risers; the Outfit tab and stock list)
-are built, and phase 2 so far: moulds left in as frames, floors and floorboards. Steam-bent ribs
-are deferred. Everything else is a proposal.
+are built, phase 2 so far (moulds left in as frames, floors and floorboards), and phases 3 and 4
+(buoyancy tanks; the whole boat's weight and centre, trim, heel, swamped and capsized). Steam-bent
+ribs, sawn frames and the rig are waiting. Everything else is a proposal.
 
 ---
 
@@ -150,11 +151,13 @@ thumb, labelled as such in the app.
 
 ### 4.4 Buoyancy
 
-- **Buoyancy tanks**: under the stern sheets, under the bow seat, and side
-  tanks. Their bulkheads are hull sections at a chosen x, which this app
-  already makes. The tops are flat panels. Their volume comes from `hydro.js`,
-  integrating between the bulkheads.
-- **Foam blocks** as an alternative: a volume, and where it goes.
+- **Buoyancy tanks** (**built**, stern and bow; side tanks not yet): a
+  bulkhead at a station and a flat top at seat height, out to the transom or
+  the stem. Where a mould stays in at that station, the frame is the
+  bulkhead, solid below the top. The volume is the inside of the hull below
+  the top, in 1″ slices from the hull query's breadths, checked against the
+  sections' polygon areas. The floorboards stop at the bulkheads, on ledgers.
+- **Foam** as an alternative (**built**): the same volume, at 2 lb/ft³.
 - **Checked against two targets** (decision 3):
   1. **Swamped, crew aboard, it floats level enough to bail.** The lowest point
      of the sheer stays clear of the water by a margin. **3″** is a rule of
@@ -266,7 +269,7 @@ existing nest unchanged.
   parts the same way they take hull parts, so nothing downstream needs a
   special case.
 
-## 7. Float: from estimate to whole boat (phase 0 built, more to come)
+## 7. Float: from estimate to whole boat (phases 0, 3 and 4 built)
 
 **Built (phase 0):**
 
@@ -285,15 +288,27 @@ existing nest unchanged.
   density, plus timber) with 15% added for glue, fastenings and paint.
 - Tests check it against shapes with closed-form answers (a box barge, a vee).
 
-**Next, once features carry weight:**
+**Built (phases 3 and 4), in `mass.js` and `stability.js`:**
 
-- The whole boat's weight and centre of gravity (LCG, KG), from the features.
-- **Trim**: float at the LCG, not level. That needs an iteration in trim as
-  well as draft.
-- **GM = KM − KG**, for the crew on the thwarts where the seats actually are.
-- **Swamped**: the boat full of water, floating on its tanks and its wood.
-  The buoyancy target in 4.4 is checked against this.
-- The waterline drawn in the Build view, and a Float page in the PDF.
+- **Weight and centre** of every part, from its shape as it stands in the
+  build model. Planks use their triangles on the hull; plates use their 3D
+  polygons; sticks are swept through their cross-sections. The crew sit on
+  the first thwart, 10″ above it.
+- **Trim**: sunk and trimmed until the centre of buoyancy is under the centre
+  of gravity. Each bay's fore-and-aft moment is integrated exactly, since
+  area × x is quadratic across a bay.
+- **Heel**: each section is mirrored whole and closed across at the sheer,
+  then clipped by the tilted water plane. That gives a GZ curve, GM from its
+  slope at upright, and the downflooding angle (water over the low gunwale).
+  Also the heel with the crew shifted a foot, and to the gunwale.
+- **Swamped**: floated on the tanks' air and the wood's own volume, free to
+  trim. Checked against a sheer at least 3″ clear, and it says which end is
+  short.
+- **Capsized**: air plus wood against the whole boat.
+- All of it is tested against a box barge's closed forms.
+
+**Still to do:** the waterline drawn in the Build view, and a Float page in
+the PDF. Spars and gear will carry weight once the rig is in.
 
 ## 8. New hulls (later)
 
@@ -331,8 +346,8 @@ existing nest unchanged.
 | 0 | Hydrostatics + Float tab | **built** |
 | 1 | `hullquery.js`, feature registry, stock list, Outfit tab; inwale/outwale, breasthook, quarter knees, thwarts, risers | **built**: a Pooduck with gunwales and seats comes out of the PDF, the nest and the build |
 | 2 | Frames: **moulds left in** with joggles and marked cut-out lines first (**built**); floors and floorboards (**built**); then sawn frames; steam-bent ribs deferred | joggles match the laps by check; cut-out lines on every mould (**done**); floorboards sit on the floors by check (**done**) |
-| 3 | Buoyancy tanks / foam; swamped and capsized cases in Float | swamped with crew: bailable freeboard, near level; capsized: does not sink |
-| 4 | Weights and centres from every feature; trim and GM | the Float tab shows the whole boat, not the bare hull |
+| 3 | Buoyancy tanks / foam; swamped and capsized cases in Float | **built**: swamped with crew: bailable freeboard, near level; capsized: does not sink - both checked in the Float tab |
+| 4 | Weights and centres from every feature; trim and GM | **built**: the Float tab shows the whole boat, trimmed and heeled, not the bare hull |
 | 5 | Rig (removable gaff, or gaff ketch: step, partner, spars, board trunk, rudder) with CE/CLR balance; rowing (oarlocks, oars) | mast position comes out of the balance rule, its hole lines up, and every spar stows inside the boat |
 | 6 | Derive from a parent; archetypes A–E (section 8); sternpost for double-enders | a færing-type double-ender lofted, planked and built |
 

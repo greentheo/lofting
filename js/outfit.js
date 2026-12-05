@@ -116,9 +116,24 @@ export const FEATURES = {
     ],
     why: { height: '9″ above the inside of the keel is a common rowing height', width: 'a 1×8 board' },
   },
+  buoyancy: {
+    name: 'Buoyancy tanks',
+    note: 'The ends of the boat closed off and sealed: a stern tank under the stern sheets, a bow tank '
+      + 'forward. Each is a bulkhead at a station (the frame, where a mould stays in) and a flat top at '
+      + 'seat height. The Float tab checks them swamped and capsized.',
+    defaults: () => ({ foam: false, thickness: 0.5,
+                       tanks: [{ name: 'Stern tank', end: 'aft', station: null, height: 9 },
+                               { name: 'Bow tank', end: 'fore', station: null, height: 9 }] }),
+    fields: [
+      { key: 'thickness', label: 'Bulkheads and tops (glued up from the plank ply)', kind: 'length' },
+      { key: 'foam', label: 'Filled with foam instead of sealed air', kind: 'bool' },
+    ],
+    why: { foam: 'foam cannot leak, but weighs about 2 lb a cubic foot and is hard to dry out behind' },
+  },
 };
 
-export const FEATURE_ORDER = ['frames', 'floors', 'floorboards', 'gunwales', 'breasthook', 'quarterKnees', 'thwarts'];
+export const FEATURE_ORDER = ['frames', 'floors', 'floorboards', 'gunwales', 'breasthook', 'quarterKnees', 'thwarts',
+  'buoyancy'];
 
 /** The feature of a type in a project, with its defaults filled in, or null if off. */
 export function featureParams(project, type) {

@@ -19,7 +19,7 @@ import { buildModel, settingsFrom } from './buildmodel.js';
 import { fitCheck } from './fitcheck.js';
 import { fixesFor, trialFix, findingKey, pinWhere } from './fixes.js';
 import { stationLabel } from './setup.js';
-import { hydroReport } from './hydro.js';
+import { hydroReport, SEATED_CG } from './hydro.js';
 import { FEATURES, FEATURE_ORDER, featureParams } from './outfit.js';
 import { MOULD_MODES } from './frames.js';
 import { stockList, feet } from './stock.js';
@@ -2216,6 +2216,38 @@ function renderOutfit() {
           el('p', { class: 'note', text: 'Where the keel rises towards the ends a level floor gets too shallow and '
             + 'is left out (the findings say where). Turn one off to keep a bay clear, say for a centreboard case.' }));
       }
+      if (type === 'buoyancy') {
+        // Each tank: on or off, the station its bulkhead stands at, its top's height.
+        const list = el('div', { class: 'seats' });
+        const setTank = (i, change) => setFeature(type, (f) => {
+          f.params = f.params || {};
+          const tanks = (f.params.tanks || FEATURES.buoyancy.defaults().tanks).map((t) => ({ ...t }));
+          tanks[i] = change(tanks[i]);
+          f.params.tanks = tanks;
+        });
+        (params.tanks || []).forEach((t, i) => {
+          const on = el('input', { type: 'checkbox', onchange: (e) => setTank(i, (q) => ({ ...q, on: e.target.checked })) });
+          on.checked = t.on !== false;
+          const sel = el('select', { onchange: (e) => setTank(i, (q) => ({ ...q, station: e.target.value || null })) },
+            el('option', { value: '', text: 'automatic' }),
+            ...S.project.stations.map((st) => el('option', { value: st.name, text: stationLabel(st.name) })));
+          sel.value = t.station ?? '';
+          list.append(el('div', { class: 'field row seat-row' },
+            el('label', { class: 'check' }, on, ` ${t.name}`),
+            el('label', {}, el('span', { text: 'Bulkhead at' }), sel),
+            el('label', {}, el('span', { text: 'Top above keel' }), el('input', { type: 'text', value: small(t.height),
+              onchange: (e) => {
+                const n = parseLength(e.target.value);
+                if (Number.isFinite(n) && n > 0) setTank(i, (q) => ({ ...q, height: n }));
+              } }))));
+        });
+        card.append(el('h5', { text: 'Tanks' }), list,
+          el('p', { class: 'note', text: `The stern tank runs aft from its bulkhead to the transom, the bow tank forward `
+            + `to the stem. Automatic puts the bulkhead at the station nearest a fifth of the length in from the transom, `
+            + `or nearer a third in from the stem, where the bow is finer. `
+            + `Where a mould stays in at that station, it is the bulkhead: left solid below the tank top. Check the `
+            + `Float tab: swamped, the tanks should hold the boat near level with the sheer out of the water.` }));
+      }
       if (type === 'thwarts') {
         const seats = params.seats || [];
         const list = el('div', { class: 'seats' });
@@ -2358,42 +2390,63 @@ function renderFloat() {
       + `${stationLabel(S.project.stations[0]?.name ?? '0')}` : '—';
   };
 
+  const above = (z) => L(z - r.keel);
+  const deg = (v) => `${Math.round(v)}°`;
+  const trimText = (t) => (!t ? '—' : Math.abs(t.trim) < 0.25 ? 'level'
+    : `${L(Math.abs(t.trim))} by the ${t.trim > 0 ? 'bow' : 'stern'}`);
+
   // ── the weight ──
   const w = r.weight;
-  host.append(el('h4', { text: 'What it weighs' }),
-    el('p', { class: 'note', text: (h.hull > 0
-      ? `Hull weight set to ${lb(r.hull)}. The estimate from the cut parts would be ${lb(w.total)}.`
-      : `${w.outfitted ? 'Hull and outfit' : 'Bare hull'} about ${lb(w.total)}: planking and transom `
-        + `${Math.round(w.shellLb)} lb (${L(w.ply)} ply), keel and stem ${Math.round(w.timberLb)} lb, `
-        + (w.framesLb > 0 ? `frames ${Math.round(w.framesLb)} lb, ` : '')
-        + (w.outfitLb - (w.framesLb || 0) > 0.5 ? `outfit ${Math.round(w.outfitLb - (w.framesLb || 0))} lb, ` : '')
-        + `plus ${Math.round(w.allowance * 100)}% for glue, fastenings and paint.`)
-      + ` Not counted yet: ${w.outfitted ? `anything not in the Outfit tab - ${w.framesLb > 0 ? '' : 'frames, '}` : 'the outfit (add it in the Outfit tab), frames, '}`
-      + 'buoyancy, spars. Weigh the real hull and type it in when you can.' }));
+  host.append(el('h4', { text: 'What it weighs, and where' }));
+  const wt = el('table');
+  wt.append(el('tr', {}, ...['', 'Weight', 'Centre', 'Above the keel'].map((t) => el('th', { text: t }))));
+  for (const g of w.lines) {
+    wt.append(el('tr', {}, el('td', { text: g.what }), el('td', { text: lb(g.lb) }),
+      el('td', { text: fromStn0(g.x) }), el('td', { text: above(g.z) })));
+  }
+  wt.append(el('tr', {}, el('td', { text: `glue, fastenings and paint (${Math.round(w.allowance * 100)}%)` }),
+    el('td', { text: lb(w.total - w.bare) }), el('td', { text: 'spread like the wood' }), el('td', { text: '' })));
+  wt.append(el('tr', { class: 'total' }, el('td', { text: h.hull > 0 ? 'The boat (weight as set)' : 'The boat' }),
+    el('td', { text: lb(r.hull) }), el('td', { text: fromStn0(r.cg.x) }), el('td', { text: above(r.cg.z) })));
+  if (r.crew > 0) {
+    wt.append(el('tr', {}, el('td', { text: `crew and gear, on ${r.crewAt.on === 'the floor' ? 'the floor' : `the ${r.crewAt.on.toLowerCase()}`}` }),
+      el('td', { text: lb(r.crew) }), el('td', { text: fromStn0(r.crewAt.x) }), el('td', { text: above(r.crewAt.z) })));
+    wt.append(el('tr', { class: 'total' }, el('td', { text: 'All aboard' }), el('td', { text: lb(r.all.lb) }),
+      el('td', { text: fromStn0(r.all.x) }), el('td', { text: above(r.all.z) })));
+  }
+  host.append(el('div', { class: 'tablewrap' }, wt),
+    el('p', { class: 'note', text: `Every part's weight from its shape as it stands in the Build tab, and its centre from where `
+      + `it stands - ${L(w.ply)} plywood for the planks${w.outfitted ? ', and the outfit as set in the Outfit tab' : ''}. `
+      + (h.hull > 0 ? `The weight typed in (${lb(r.hull)}; the parts come to ${lb(w.total)}) keeps the parts' centre. ` : '')
+      + `The crew's weight is taken ${L(SEATED_CG)} above the seat, about where a seated person's centre is. `
+      + 'Not counted: oars, rig, motor, anything not in the Outfit tab. Weigh the real hull and type it in when you can.' }));
 
   // ── conditions ──
+  // The first two are floated where the weight is: sunk and trimmed until the
+  // buoyancy is right under it. Capacity and water-at-the-sheer are the
+  // capacity rule's, level.
   const cols = [
-    ['Hull only', r.light],
-    [`With ${Math.round(r.crew)} lb aboard`, r.loaded],
-    [`At capacity`, r.capacity.at],
-    ['Water at the sheer', { ...r.full, freeboard: 0 }],
+    ['Hull only', r.light, r.trimLight],
+    [`With ${Math.round(r.crew)} lb aboard`, r.loaded, r.trimLoaded],
+    [`At capacity`, r.capacity.at, null],
+    ['Water at the sheer', { ...r.full, freeboard: 0 }, null],
   ];
   const rows = [
     ['Weight', (c) => lb(c.displacement)],
-    ['Draft', (c) => (c.swamped ? 'swamped' : L(c.draft))],
-    ['Least freeboard', (c) => (c.swamped ? '—' : L(c.freeboard))],
+    ['Draft', (c, t) => (t?.sinks || c.swamped ? 'swamped' : L(t ? t.draft : c.draft))],
+    ['Trim', (c, t) => (t ? trimText(t) : 'level, by the rule')],
+    ['Least freeboard', (c, t) => (t ? (t.freeboard < 0 ? 'water aboard' : L(t.freeboard)) : c.swamped ? '—' : L(c.freeboard))],
     ['Waterline length', (c) => L(c.Lwl)],
     ['Waterline beam', (c) => L(c.Bwl)],
     ['Pounds per inch', (c) => (Number.isFinite(c.perInch) ? `${Math.round(c.perInch)} lb` : '—')],
-    ['Centre of buoyancy', (c) => fromStn0(c.lcb)],
-    ['KM above keel', (c) => L(c.km)],
+    ['Centre of buoyancy', (c, t) => fromStn0(t ? t.lcb : c.lcb)],
     ['Block / prismatic', (c) => (c.cb != null ? `${c.cb.toFixed(2)} / ${c.cp.toFixed(2)}` : '—')],
   ];
   const table = el('table');
   table.append(el('tr', {}, el('th', { text: '' }), ...cols.map(([t]) => el('th', { text: t }))));
   for (const [name, f] of rows) {
     table.append(el('tr', {}, el('td', { text: name }),
-      ...cols.map(([, c]) => el('td', { text: c ? f(c) : '—' }))));
+      ...cols.map(([, c, t]) => el('td', { text: c ? f(c, t) : '—' }))));
   }
   host.append(el('h4', { text: 'Floating' }), el('div', { class: 'tablewrap' }, table));
 
@@ -2405,15 +2458,84 @@ function renderFloat() {
     + `at the lowest point it can come aboard (${lb(r.full.displacement)}, the sheer ${sheerStn}), less `
     + `its own weight. A rule of thumb for loading, quoted as one: it certifies nothing, and sailboats `
     + `are outside that rule anyway.` }));
-  if (r.loaded?.swamped) {
+  const tl = r.trimLoaded;
+  if (tl?.sinks || tl?.swamped) {
     host.append(el('p', { class: 'note warn', text: `With ${Math.round(r.crew)} lb aboard the water comes over the sheer.` }));
-  } else if (r.loaded) {
+  } else if (tl) {
     host.append(el('p', { class: 'note', text:
-      `To float level with ${Math.round(r.crew)} lb aboard, the weight has to be centred `
-      + `${fromStn0(r.loaded.lcb)}. That is where a lone rower's seat wants to be, or the middle of the `
-      + `crew. KM is how high above the keel the centre of all the weight can rise before the boat `
-      + `goes unstable; keep it well below — people sitting low is what keeps a small boat upright.` }));
+      `With ${Math.round(r.crew)} lb aboard it floats ${trimText(tl)}, the sheer ${L(tl.freeboard)} out of the water at `
+      + `its lowest (${fromStn0(tl.freeboardAt)}). To float dead level the weight would be centred `
+      + `${fromStn0(r.loaded.lcb)}.` }));
   }
+
+  // ── stability ──
+  if (r.heel) {
+    const hv = r.heel;
+    const W = r.hull + r.crew;
+    host.append(el('h4', { text: 'Will it stay upright?' }));
+    const lines = [
+      `GM ${L(hv.gm)}: how far the hull's centre of buoyancy swings out per unit of heel, less how high the weight is. `
+      + 'The bigger, the stiffer it feels to step into.',
+      hv.downflood != null ? `Heeled ${deg(hv.downflood)}, the water comes in over the low gunwale - an open boat's limit.`
+        : 'The gunwale stays out of the water right over to 90°.',
+    ];
+    host.append(el('p', { class: 'note', text: lines.join(' ') }));
+    const list = el('ul', { class: 'checks' });
+    for (const sh of hv.shifts) {
+      const over = sh.deg == null || (hv.downflood != null && sh.deg >= hv.downflood);
+      list.append(el('li', { class: over ? 'warn' : 'ok' },
+        el('span', { class: 'mark', text: over ? '⚠' : '✓' }),
+        ` The crew (${Math.round(sh.lb)} lb) ${sh.what}${sh.what.includes('gunwale') ? ` (${L(sh.d)} out)` : ''}: `
+        + (over ? `more than the hull can hold up - it heels until the water comes in`
+          + `${hv.downflood != null ? ` at ${deg(hv.downflood)}` : ''}.`
+          : `it heels ${deg(sh.deg)}.`)));
+    }
+    host.append(list);
+    host.append(gzChart(hv, W, L, deg));
+    host.append(el('p', { class: 'note', text: 'Each point is the hull tipped to that angle, at the trim it floats at, '
+      + 'and sunk until it still displaces its weight. The righting arm is how far outboard of the weight the '
+      + 'buoyancy then pushes up. Past the dashed line the water is coming in, and the curve beyond it is for a '
+      + 'boat that is not open.' }));
+  }
+
+  // ── swamped and capsized ──
+  host.append(el('h4', { text: 'Swamped and capsized' }));
+  if (r.tanks.length) {
+    host.append(el('p', { class: 'note', text: 'Tanks: ' + r.tanks.map((t) => `${t.name.toLowerCase()} `
+      + `${(t.volume / 1728).toFixed(1)} ft³ ${t.foam ? 'of foam' : 'of air'} (holds up ${lb(t.lift)})`).join('; ') + '.' }));
+  } else {
+    host.append(el('p', { class: 'note', text: 'No buoyancy tanks: switch them on in the Outfit tab. Without them '
+      + 'only the wood holds the boat up once it fills.' }));
+  }
+  const checks = el('ul', { class: 'checks' });
+  const item = (ok, text) => checks.append(el('li', { class: ok ? 'ok' : 'warn' },
+    el('span', { class: 'mark', text: ok ? '✓' : '⚠' }), ` ${text}`));
+  const sw = r.swamped;
+  if (sw) {
+    const aboard = `with ${Math.round(r.crew)} lb aboard`;
+    const more = sw.need > 0 ? ` About ${sw.needFt3.toFixed(1)} ft³ more sealed air would hold the sheer ${L(sw.margin)} clear.` : '';
+    if (sw.sinks) {
+      item(false, `Swamped ${aboard}, it sinks: the tanks and the wood hold up ${lb(sw.lift)}, ${lb(sw.short)} short.${more}`);
+    } else if (sw.freeboard < sw.margin) {
+      const tipped = Math.abs(sw.trimDeg) > 2;
+      const end = sw.trim > 0 ? 'bow' : 'stern';
+      item(false, `Swamped ${aboard}, ${sw.freeboard < 0 ? `the water is ${L(-sw.freeboard)} over the sheer`
+        : `the sheer is only ${L(sw.freeboard)} out of the water`} ${fromStn0(sw.freeboardAt)}`
+        + `${tipped ? `, down ${deg(Math.abs(sw.trimDeg))} by the ${end}: the air is centred too far ${end === 'bow' ? 'aft' : 'forward'} `
+          + `of the weight. A bigger ${end} tank evens it` : ''}. It needs ${L(sw.margin)} to bail.${more}`);
+    } else {
+      item(true, `Swamped ${aboard}, the sheer stays ${L(sw.freeboard)} out of the water (${L(sw.margin)} is enough to bail), `
+        + `${Math.abs(sw.trimDeg) < 1 ? 'near level' : `${deg(Math.abs(sw.trimDeg))} down by the ${sw.trim > 0 ? 'bow' : 'stern'}`}.`);
+    }
+  }
+  const cz = r.capsized;
+  item(cz.floats, cz.floats
+    ? `Capsized, it floats: the wood and the air lift ${lb(cz.lift)} against ${lb(cz.sinking)} of boat, ${lb(cz.spare)} to spare.`
+    : `Capsized, it sinks: the wood and the air lift ${lb(cz.lift)} against ${lb(cz.sinking)} of boat.`);
+  host.append(checks, el('p', { class: 'note', text: 'Full of water, what holds it up is the air sealed in the tanks and '
+    + 'the wood itself; glue, paint and fastenings only sink. The crew are counted at their full weight, as if sitting '
+    + 'out of the water - the cautious case, since the water holds up part of anyone sitting in it. Upside down, the '
+    + 'crew float themselves; metal gear (a motor, an anchor) would count against it.' }));
 
   // ── the curve ──
   const curve = el('table');
@@ -2424,6 +2546,76 @@ function renderFloat() {
       el('td', { text: `${Math.round(c.perInch)} lb` }), el('td', { text: fromStn0(c.lcb) })));
   }
   host.append(el('h4', { text: 'Displacement against draft' }), el('div', { class: 'tablewrap' }, curve));
+}
+
+/**
+ * The righting arm against heel, as a small line chart: one series, so no
+ * legend; the downflooding angle marked; a crosshair reading on hover; and
+ * the numbers as a table underneath for anyone who wants them.
+ */
+function gzChart(hv, W, L, deg) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const sv = (tag, attrs = {}) => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    return n;
+  };
+  const pts = hv.curve;
+  const w = 320, h = 170, m = { l: 34, r: 10, t: 12, b: 26 };
+  const xMax = 90;
+  const yMax = Math.max(1, ...pts.map((p) => p.gz)) * 1.1;
+  const yMin = Math.min(0, ...pts.map((p) => p.gz));
+  const X = (d) => m.l + (d / xMax) * (w - m.l - m.r);
+  const Y = (g) => m.t + ((yMax - g) / (yMax - yMin)) * (h - m.t - m.b);
+  const svg = sv('svg', { viewBox: `0 0 ${w} ${h}`, class: 'gz-chart', role: 'img',
+    'aria-label': `Righting arm against heel. Water comes in at ${hv.downflood != null ? deg(hv.downflood) : 'no angle up to 90°'}.` });
+  // Recessive grid and axes.
+  for (let d = 0; d <= 90; d += 15) {
+    svg.append(sv('line', { x1: X(d), x2: X(d), y1: m.t, y2: h - m.b, class: 'gz-grid' }));
+    const t = sv('text', { x: X(d), y: h - m.b + 14, class: 'gz-tick', 'text-anchor': 'middle' }); t.textContent = `${d}°`;
+    svg.append(t);
+  }
+  const step = yMax > 8 ? 4 : yMax > 4 ? 2 : 1;
+  for (let g = Math.ceil(yMin / step) * step; g <= yMax; g += step) {
+    svg.append(sv('line', { x1: m.l, x2: w - m.r, y1: Y(g), y2: Y(g), class: g === 0 ? 'gz-zero' : 'gz-grid' }));
+    const t = sv('text', { x: m.l - 4, y: Y(g) + 3, class: 'gz-tick', 'text-anchor': 'end' }); t.textContent = `${g}″`;
+    svg.append(t);
+  }
+  // Up to the water coming in, solid; beyond it, faint.
+  const dry = pts.filter((p) => !p.flooded), wet = pts.filter((p, i) => p.flooded || (i + 1 < pts.length && pts[i + 1].flooded && !p.flooded));
+  const path = (list) => list.map((p, i) => `${i ? 'L' : 'M'}${X(p.deg).toFixed(1)},${Y(p.gz).toFixed(1)}`).join('');
+  if (wet.length > 1) svg.append(sv('path', { d: path(wet), class: 'gz-line gz-past' }));
+  if (dry.length > 1) svg.append(sv('path', { d: path(dry), class: 'gz-line' }));
+  if (hv.downflood != null) {
+    svg.append(sv('line', { x1: X(hv.downflood), x2: X(hv.downflood), y1: m.t, y2: h - m.b, class: 'gz-flood' }));
+    const t = sv('text', { x: X(hv.downflood) + 4, y: m.t + 10, class: 'gz-label' }); t.textContent = `water in, ${deg(hv.downflood)}`;
+    svg.append(t);
+  }
+  // Hover: a crosshair and a reading at the nearest computed angle.
+  const cross = sv('line', { y1: m.t, y2: h - m.b, class: 'gz-cross', visibility: 'hidden' });
+  const dot = sv('circle', { r: 4, class: 'gz-dot', visibility: 'hidden' });
+  svg.append(cross, dot);
+  const tip = el('div', { class: 'gz-tip', hidden: true });
+  const hit = sv('rect', { x: m.l, y: 0, width: w - m.l - m.r, height: h, fill: 'transparent' });
+  hit.addEventListener('mousemove', (e) => {
+    const r = svg.getBoundingClientRect();
+    const d = ((e.clientX - r.left) / r.width) * w;
+    const p = pts.reduce((b, q) => (Math.abs(X(q.deg) - d) < Math.abs(X(b.deg) - d) ? q : b));
+    cross.setAttribute('x1', X(p.deg)); cross.setAttribute('x2', X(p.deg)); cross.setAttribute('visibility', 'visible');
+    dot.setAttribute('cx', X(p.deg)); dot.setAttribute('cy', Y(p.gz)); dot.setAttribute('visibility', 'visible');
+    tip.hidden = false;
+    tip.textContent = `${deg(p.deg)}: arm ${L(p.gz)}, righting ${Math.round((W * p.gz) / 12)} lb·ft${p.flooded ? ' (water coming in)' : ''}`;
+  });
+  hit.addEventListener('mouseleave', () => { cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); tip.hidden = true; });
+  svg.append(hit);
+  const table = el('table');
+  table.append(el('tr', {}, ...['Heel', 'Righting arm', 'Righting moment'].map((t) => el('th', { text: t }))));
+  for (const p of pts) {
+    table.append(el('tr', {}, el('td', { text: `${deg(p.deg)}${p.flooded ? ' (water in)' : ''}` }),
+      el('td', { text: L(p.gz) }), el('td', { text: `${Math.round((W * p.gz) / 12)} lb·ft` })));
+  }
+  return el('div', { class: 'gz' }, el('div', { class: 'gz-title', text: 'Righting arm against heel' }), svg, tip,
+    el('details', {}, el('summary', { text: 'As a table' }), el('div', { class: 'tablewrap' }, table)));
 }
 
 // ─── panel plumbing ───────────────────────────────────────────────────────

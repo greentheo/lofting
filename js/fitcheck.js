@@ -749,6 +749,11 @@ function checkFloorboards(model, say, fmt, tol) {
   const slats = model.parts.filter((p) => p.slat && p.side === 'port');
   if (!slats.length) return;
   const supports = model.parts.filter((p) => (p.feature === 'floors' && p.kind === 'board') || p.kind === 'frame');
+  const ledgers = model.parts.filter((p) => /^outfit-ledger-/.test(p.id)).map((p) => {
+    const pts = p.rails.flat();
+    return { part: p, x0: Math.min(...pts.map((q) => q.x)), x1: Math.max(...pts.map((q) => q.x)),
+             y: Math.max(...pts.map((q) => Math.abs(q.y))), top: Math.max(...pts.map((q) => q.z)) };
+  });
   const limit = Math.max(tol, 1 / 16);
   const topAt = (poly, y) => {
     let top = null;
@@ -779,15 +784,24 @@ function checkFloorboards(model, say, fmt, tol) {
       if (!worst || worst.sup !== sup) good += 1;
     }
     const name = part.name.replace(/ \(port\)/, '');
+    // An end butted against a bulkhead rests on the ledger across its face.
+    for (const L of ledgers) {
+      const near = [sl.x0, sl.x1].some((x) => x >= L.x0 - 1.5 && x <= L.x1 + 1.5);
+      if (!near || L.y < sl.yOut - 1e-6) continue;
+      const gap = sl.z - L.top;
+      if (Math.abs(gap) <= limit) good += 1;
+      else if (!worst) worst = { sup: L.part, y: sl.yOut, gap };
+    }
     if (worst) {
       const where = worst.sup.label || worst.sup.name;
+      const ax = worst.sup.target ? worst.sup.target[0].x : worst.sup.rails[0][0].x;
       say({ check: 'floorboards', level: Math.abs(worst.gap) > 0.25 ? 'error' : 'warn', size: Math.min(99, Math.abs(worst.gap)),
         title: !Number.isFinite(worst.gap) ? `${name} hangs past the end of ${where}`
           : worst.gap > 0 ? `${name} floats ${fmt(worst.gap)} above ${where}`
             : `${name} cuts ${fmt(-worst.gap)} into ${where}`,
         text: 'The floorboards are laid out from the hull between the stations; the floors and frames are cut '
           + 'at the stations. Here the two disagree: the slat does not sit on the top of what is under it.',
-        at: { x: worst.sup.target[0].x, y: worst.y, z: sl.z }, parts: [part.id, worst.sup.id] });
+        at: { x: ax, y: worst.y, z: sl.z }, parts: [part.id, worst.sup.id] });
     } else if (good < 2) {
       say({ check: 'floorboards', level: 'warn', size: 0, title: `${name} rests on ${good} floor${good === 1 ? '' : 's'}`,
         text: 'A slat needs two floors under it at least, or it tips when stood on.', parts: [part.id] });

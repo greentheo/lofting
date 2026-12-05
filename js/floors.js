@@ -24,7 +24,7 @@ import { joggle, planksAt, offsetInward } from './frames.js';
 const fmtIn = (v) => `${(Math.round(v * 16) / 16).toString()}″`;
 
 /** The keel timber's top (inside the hull) at x, and its siding. */
-function hogAt(timbers, x) {
+export function hogAt(timbers, x) {
   let top = null;
   for (const t of timbers || []) {
     if (t.key !== 'keel') continue;
@@ -44,7 +44,7 @@ function hogAt(timbers, x) {
 }
 
 /** Where a polyline first crosses key = val, from index `from` on. */
-function cross(line, key, val, from = 0) {
+export function cross(line, key, val, from = 0) {
   for (let i = Math.max(0, from); i + 1 < line.length; i++) {
     const a = line[i], b = line[i + 1];
     if ((a[key] - val) * (b[key] - val) <= 0 && Math.abs(b[key] - a[key]) > 1e-12) {
@@ -63,7 +63,7 @@ function cross(line, key, val, from = 0) {
  *
  * @returns {{zTop, floors: Array, skipped: Array, findings}} or null if off
  */
-export function planFloors(project, sections, planking, settings, timbers) {
+export function planFloors(project, sections, planking, settings, timbers, framesParams) {
   const p = featureParams(project, 'floors');
   if (!p) return null;
   const scale = settings.scale || 1;
@@ -87,7 +87,7 @@ export function planFloors(project, sections, planking, settings, timbers) {
   // ...but where a mould stays in as a ring frame, the frame is the floor, and
   // its ring has to open out at that level at least a floorboard's width -
   // else the frame stands up through the floorboards. Raise the level to suit.
-  const fp = featureParams(project, 'frames');
+  const fp = framesParams !== undefined ? framesParams : featureParams(project, 'frames');
   const fb = featureParams(project, 'floorboards');
   const raisedBy = [];
   if (fp) {
@@ -163,7 +163,7 @@ export function planFloors(project, sections, planking, settings, timbers) {
  * @param frames  from mouldFrames, or null: frames left in are floors too
  * @param hq      the hull query (inside of the planking)
  */
-export function buildFloors(project, plan, frames, hq, settings) {
+export function buildFloors(project, plan, frames, hq, settings, bulkheads = []) {
   const out = { sheet: [], stock: [], model: [], findings: [...(plan?.findings || [])] };
   if (!plan || plan.zTop == null) return out;
   const { p, zTop } = plan;
@@ -175,6 +175,11 @@ export function buildFloors(project, plan, frames, hq, settings) {
   // Floors - except where a frame stays in, which is the floor there.
   const supports = [];
   for (const f of plan.floors) {
+    // A tank's bulkhead is the floor at its station, and nothing passes it.
+    if (bulkheads.some((b) => String(b.station) === String(f.station))) {
+      supports.push({ x: f.x, topY: 0, blocks: true, station: f.station });
+      continue;
+    }
     const fr = frames?.frames.get(String(f.station));
     if (fr) {
       supports.push({ x: f.x, topY: fr.mode === 'ring' ? Math.max(0, (fr.ringAtFloor || 0)) : f.topY,
@@ -207,7 +212,10 @@ export function buildFloors(project, plan, frames, hq, settings) {
   const fb = featureParams(project, 'floorboards');
   if (!fb) return out;
   const span = supports.filter((q) => !q.blocks).sort((a, b) => a.x - b.x);
-  if (span.length < 2) {
+  // Bulkheads and solid moulds carry the slat ends on ledgers, so they count.
+  const solid = supports.filter((q) => q.blocks).length
+    + bulkheads.filter((b) => !supports.some((q) => Math.abs(q.x - b.x) < 1e-6)).length;
+  if (!span.length || span.length + solid < 2) {
     out.findings.push({ check: 'floors', level: 'warn', size: 0,
       title: 'The floorboards have nothing to rest on',
       text: 'They lie on the floors, and fewer than two floors are in. Switch on floors, or lower them.' });
@@ -222,7 +230,13 @@ export function buildFloors(project, plan, frames, hq, settings) {
     }
   }
   const zBot = zTop, zUp = zTop + fb.thick;
-  const x0 = span[0].x - fb.overhang, x1 = span[span.length - 1].x + fb.overhang;
+  // A bulkhead, or a mould left solid above the floors, stops the floorboards
+  // - and carries their ends on a ledger screwed across its face.
+  const ledgers = supports.filter((q) => q.blocks)
+    .concat(bulkheads.filter((b) => !supports.some((q) => Math.abs(q.x - b.x) < 1e-6)).map((b) => ({ x: b.x, station: b.station })));
+  const x0 = Math.min(span[0].x - fb.overhang, ...ledgers.filter((q) => q.x < span[0].x).map((q) => q.x));
+  const x1 = Math.max(span[span.length - 1].x + fb.overhang, ...ledgers.filter((q) => q.x > span[span.length - 1].x).map((q) => q.x));
+  const butt = 0.5;                                        // slat end clear of the bulkhead's middle
   // How far out a slat may reach at x: inside the planking (both its faces)
   // less the clearance, and at a support no further than the support goes.
   const room = (x) => {
@@ -234,6 +248,9 @@ export function buildFloors(project, plan, frames, hq, settings) {
   // below it, a frame at a station with no floor (its ring sits higher), and
   // a mould left solid. A slat stops this far short of one.
   const across = [...supports];
+  for (const b of bulkheads) {
+    if (!supports.some((q) => Math.abs(q.x - b.x) < 1e-6)) across.push({ x: b.x, topY: 0, blocks: true, station: b.station });
+  }
   for (const fr of frames?.frames.values() || []) {
     if (supports.some((q) => Math.abs(q.x - fr.x) < 1e-6)) continue;
     across.push({ x: fr.x, topY: fr.mode === 'ring' && Math.abs(fr.floorTop - zTop) < 1e-6 ? (fr.ringAtFloor || 0) : 0,
@@ -247,15 +264,21 @@ export function buildFloors(project, plan, frames, hq, settings) {
   // hull has room and nothing it cannot rest on is in the way.
   const lay = (yIn, yOut) => {
     const under = span.filter((q) => q.topY >= yOut - 1e-9);
-    if (under.length < 2) return null;
+    if (!under.length) return null;
     const mid = under[Math.floor(under.length / 2)].x;
     if (!clear(mid, mid, yOut)) return null;
     const step = 1;
     let a = mid, b = mid;
     while (a - step >= x0 && room(a - step) >= yOut && clear(a - step, a, yOut)) a -= step;
     while (b + step <= x1 && room(b + step) >= yOut && clear(b, b + step, yOut)) b += step;
-    const on = under.filter((q) => q.x >= a - 1e-9 && q.x <= b + 1e-9);
-    return on.length < 2 ? null : { yIn, yOut, x0: a, x1: b, on };
+    // Stopped just short of a bulkhead: butt up to it, on its ledger.
+    const ends = [];
+    const la = ledgers.find((q) => q.x < a + 1e-9 && a - q.x <= shy + step + butt + 1e-9 && room(q.x + butt) >= yOut);
+    if (la) { a = la.x + butt; ends.push(la); }
+    const lb = ledgers.find((q) => q.x > b - 1e-9 && q.x - b <= shy + step + butt + 1e-9 && room(q.x - butt) >= yOut);
+    if (lb) { b = lb.x - butt; ends.push(lb); }
+    const on = [...under.filter((q) => q.x >= a - 1e-9 && q.x <= b + 1e-9), ...ends];
+    return on.length < 2 ? null : { yIn, yOut, x0: a, x1: b, on, ends };
   };
   for (let k = 0; ; k++) {
     const yIn = fb.gap / 2 + k * (fb.width + fb.gap);
@@ -313,6 +336,23 @@ export function buildFloors(project, plan, frames, hq, settings) {
         notes: ['across the underside, between floors'],
       });
     }
+  }
+  // A ledger across each bulkhead face the slats butt against.
+  const used = new Map();
+  for (const sl of slats) for (const q of sl.ends || []) used.set(q.x, { q, reach: Math.max(used.get(q.x)?.reach || 0, sl.yOut) });
+  let li = 0;
+  for (const { q, reach } of used.values()) {
+    const side = q.x < (span[0].x + span[span.length - 1].x) / 2 ? 1 : -1;      // which face the slats come from
+    const xa = q.x + side * butt, xb = xa + side * cw;
+    const ys = [-reach, 0, reach];
+    out.model.push({
+      id: `outfit-ledger-${li++}`, kind: 'stick', outfit: true, feature: 'floorboards', step: 'floorboards',
+      name: `Floorboard ledger at ${q.station}`, side: null,
+      rails: ys.map((y) => [{ x: xa, y, z: zBot }, { x: xa, y, z: zBot - ch }, { x: xb, y, z: zBot - ch }, { x: xb, y, z: zBot }]),
+      notes: [`screwed across the ${q.station} bulkhead, its top at the floors' level`],
+    });
+    out.stock.push({ name: `Floorboard ledger at ${q.station}`, t: ch, w: cw, length: 2 * reach + 1, qty: 1, group: 'floorboards',
+                     note: 'across the bulkhead face at the floors\' level: the slat ends rest on it' });
   }
   if (cleats) {
     out.stock.push({ name: 'Floorboard cleat', t: ch, w: cw, length: cleatLen + 1, qty: 2 * cleats, group: 'floorboards',

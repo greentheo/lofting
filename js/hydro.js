@@ -16,8 +16,10 @@
 // the centre the load has to be over (LCB) rather than guessed.
 
 import { plankedSections } from './cadexport.js';
-import { collectParts } from './cadexport.js';
 import { DEFAULT_PLANK } from './defaults.js';
+import { buildModel } from './buildmodel.js';
+import { boatMass, centreOf } from './mass.js';
+import { prepareHull, floatTrimmed, heelCurve, heelUnder, swamped, capsized, tankBelow } from './stability.js';
 
 export const WATER = { fresh: 62.4, salt: 64.0 };        // lb per cubic foot
 const IN3_PER_FT3 = 1728;
@@ -77,7 +79,7 @@ function clipBelow(poly, T) {
  * Where an end section sits along the boat at a given height. The transom and
  * the stem rake, so the end of the waterline is not the end of the boat.
  */
-function endX(section, z) {
+export function endX(section, z) {
   const P = section.points.filter((p) => Number.isFinite(p.x)).slice().sort((a, b) => a.z - b.z);
   if (!P.length) return section.x;
   if (z <= P[0].z) return P[0].x;
@@ -203,64 +205,45 @@ export function hullSections(project, settings = {}) {
     }));
 }
 
-/** Plane area of a cut outline. */
-function outlineArea(pts) {
-  let a = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i], q = pts[(i + 1) % pts.length];
-    a += p.u * q.v - q.u * p.v;
-  }
-  return Math.abs(a) / 2;
-}
-
 /**
- * What the bare hull weighs, from the parts it is cut from. An estimate, and
- * it says what it leaves out: frames, inwales, seats and the rest are not in
- * the cut list yet, so they are not in the weight.
+ * What the boat weighs and where its weight is, from the parts as they stand
+ * in the build model (mass.js): planking, backbone, frames left in and the
+ * outfit, plus an allowance for glue, fastenings and paint.
  *
  * @param {{plyThickness, plyDensity, timberDensity, allowance}} opts
- *   densities in lb/ft^3; allowance is the fraction added for glue, fastenings
- *   and paint.
+ *   densities in lb/ft^3; allowance is the fraction added on top.
  */
 export function hullWeight(project, settings = {}, opts = {}) {
   const { plyDensity = 34, timberDensity = 40, allowance = 0.15 } = opts;
-  const scale = settings.scale || 1;
+  const model = opts.model || buildModel(project, settings);
   const ply = opts.plyThickness > 0 ? opts.plyThickness
     : settings.plankThickness > 0 ? settings.plankThickness : DEFAULT_PLANK;
-  const { parts, outfit } = collectParts(project, { ...settings, mirror: false });
-  const siding = Math.max(0.15, (settings.backboneThickness ?? 0.75) * scale * 1.5);
-  const lines = [];
-  let shell = 0, timber = 0, knees = 0, frames = 0;
-  for (const p of parts) {
-    // Moulds left in: the frame once cut out, in the mould stock.
-    if (p.kind === 'mold' && p.leftIn) frames += (p.frameArea || 0) * (p.qty || 1) * (p.frameThickness || 0.75) * scale;
-    const area = outlineArea(p.outline || []) * (p.qty || 1);
-    if (!area) continue;
-    if (p.kind === 'panel' || p.kind === 'transom') {
-      shell += area;
-    } else if (p.kind === 'backbone' || p.kind === 'structure') {
-      timber += area;
-    } else if (p.kind === 'outfit') {
-      knees += area;
-    }
-  }
-  const shellLb = ((shell * ply) / IN3_PER_FT3) * plyDensity;
-  const timberLb = ((timber * siding) / IN3_PER_FT3) * timberDensity;
-  // The outfit: its ply parts are glued up from the plank ply; its lumber is
-  // the stock list, finished sizes.
-  const kneesLb = ((knees * ply) / IN3_PER_FT3) * plyDensity;
-  const stickIn3 = (outfit?.stock || []).reduce((s, q) => s + q.t * q.w * q.length * q.qty, 0);
-  const sticksLb = (stickIn3 / IN3_PER_FT3) * timberDensity;
-  const framesLb = (frames / IN3_PER_FT3) * plyDensity;
-  const outfitLb = kneesLb + sticksLb + framesLb;
-  const bare = shellLb + timberLb + outfitLb;
-  lines.push({ what: 'planking and transom', area: shell, thickness: ply, lb: shellLb });
-  lines.push({ what: 'keel, stem and outer keel', area: timber, thickness: siding, lb: timberLb });
-  if (framesLb > 0) lines.push({ what: 'frames: moulds left in', lb: framesLb });
-  if (outfitLb - framesLb > 0) lines.push({ what: 'outfit: gunwales, knees, seats, risers', lb: outfitLb - framesLb });
-  return { shellLb, timberLb, outfitLb, framesLb, bare, total: bare * (1 + allowance), allowance, ply, lines,
-           outfitted: (outfit?.features || []).length > 0 };
+  const mass = boatMass(model, { plyDensity, timberDensity, allowance,
+                                 plyThickness: opts.plyThickness > 0 ? opts.plyThickness : null });
+  const lbOf = (key) => mass.groups.find((g) => g.key === key)?.lb || 0;
+  const shellLb = lbOf('planking'), timberLb = lbOf('backbone'), framesLb = lbOf('frames');
+  const outfitLb = mass.bare - shellLb - timberLb;
+  const lines = mass.groups.map((g) => ({ what: g.what, key: g.key, lb: g.lb, x: g.x, z: g.z }));
+  return { shellLb, timberLb, outfitLb, framesLb, bare: mass.bare, total: mass.total, allowance, ply, lines,
+           cg: mass.cg, mass, model,
+           outfitted: (model.sources?.outfit?.features || []).length > 0 };
 }
+
+/** The sheer's half-breadth at x, on the hull lines. */
+function sheerY(sections, x) {
+  const tops = sections.map((s) => { const p = s.points[s.points.length - 1]; return { x: Number.isFinite(p.x) ? p.x : s.x, y: Math.abs(p.y) }; })
+    .sort((a, b) => a.x - b.x);
+  for (let i = 0; i + 1 < tops.length; i++) {
+    const a = tops[i], b = tops[i + 1];
+    if (x >= a.x && x <= b.x) return a.y + (b.y - a.y) * (b.x - a.x > 1e-9 ? (x - a.x) / (b.x - a.x) : 0);
+  }
+  return Math.max(...tops.map((q) => q.y));
+}
+
+/** A seated person's centre of gravity above the seat: a rule of thumb. */
+export const SEATED_CG = 10;
+/** The swamped boat's sheer should stay this far out of the water to bail it (DESIGN-SPEC 4.4). */
+export const BAIL_MARGIN = 3;
 
 /**
  * Everything the Float tab shows, worked out once.
@@ -275,6 +258,7 @@ export function hydroReport(project, settings = {}, opts = {}) {
   const weight = hullWeight(project, settings, opts);
   const hull = opts.hull > 0 ? opts.hull : weight.total;
   const crew = opts.crew >= 0 ? opts.crew : 200;
+  const model = weight.model;
   const keel = Math.min(...sections.flatMap((s) => s.points.map((p) => p.z)));
   const sheer = lowestSheer(sections);
   const light = floatAt(sections, hull, { water });
@@ -297,9 +281,67 @@ export function hydroReport(project, settings = {}, opts = {}) {
     const h = hydrostatics(sections, keel + d, { water });
     curve.push({ draft: d, displacement: h.displacement, perInch: h.perInch, lcb: h.lcb, km: h.km });
   }
+
+  // ── where the weight is ──
+  // The boat's centre from its parts (a weight typed in keeps that centre).
+  // The crew sit on the first thwart, their centre a hand's span above it; with
+  // no thwart, on the floor amidships.
+  const cg = weight.cg;
+  const thwart = model.parts.find((q) => q.feature === 'thwarts' && q.kind === 'board');
+  const outfit = model.sources?.outfit;
+  let seat;
+  if (thwart) {
+    seat = { x: thwart.target.reduce((a, q) => a + q.x, 0) / thwart.target.length, z: thwart.target[0].z, on: thwart.name };
+  } else {
+    const xs = sections.map((q) => q.x);
+    const x = (Math.min(...xs) + Math.max(...xs)) / 2;
+    seat = { x, z: (outfit?.floors?.zTop ?? keel + 3), on: 'the floor' };
+  }
+  const crewAt = { lb: crew, x: seat.x, y: 0, z: seat.z + SEATED_CG, on: seat.on };
+  const boatC = { lb: hull, x: cg.x, y: 0, z: cg.z };
+  const all = centreOf(crew > 0 ? [boatC, crewAt] : [boatC]);
+
+  // ── floated where the weight is: trim, then heel ──
+  const H = prepareHull(sections);
+  const trimLight = floatTrimmed(H, hull, boatC, { water });
+  const trimLoaded = floatTrimmed(H, hull + crew, all, { water });
+  let heel = null;
+  if (trimLoaded && !trimLoaded.sinks) {
+    const hc = heelCurve(H, hull + crew, all, trimLoaded, { water, step: 5, max: 90 });
+    const reach = sheerY(sections, crewAt.x);
+    // The crew moving over: a foot to one side, and right out to the gunwale.
+    const shift = (d) => ({ lb: crew, d, deg: heelUnder(hc, hull + crew, crew, d) });
+    heel = { curve: hc.curve, gm: hc.gm, downflood: hc.downflood,
+             maxGz: Math.max(...hc.curve.filter((p) => !p.flooded).map((p) => p.gz), 0),
+             shifts: crew > 0 ? [{ what: 'a foot to one side', ...shift(12) }, { what: 'out to the gunwale', ...shift(reach) }] : [] };
+  }
+
+  // ── swamped and capsized ──
+  // What holds it up full of water: sealed tanks (foam counts the same) and
+  // the wood itself; the glue, paint and fastenings allowance only sinks.
+  const tanks = outfit?.tanks || [];
+  const scaleW = hull / weight.total;
+  const wood = weight.mass.items.filter((q) => q.material !== 'foam').map((q) => ({ volume: q.volume, x: q.x, z: q.z }));
+  const sw = crew >= 0 ? swamped(H, tanks, wood, hull + crew, all, { water }) : null;
+  // Short of the bailing margin: how much more air it would take, floated level.
+  let need = 0;
+  if (sw) {
+    const Tbail = sheer.z - BAIL_MARGIN;
+    let V = 0;
+    for (const t of tanks) V += tankBelow(t, Tbail).V;
+    for (const q of wood) if (q.z < Tbail) V += q.volume;
+    need = Math.max(0, (hull + crew) - (V / 1728) * WATER[water]);
+  }
+  const cap = capsized(tanks, wood, hull, { water, gear: opts.gear || 0 });
+
   return {
     ready: true, sections, water, keel, sheer, depth, weight, hull, crew,
     light, loaded, full, curve,
+    cg: { ...cg, lb: hull }, crewAt, all, trimLight, trimLoaded, heel,
+    tanks: tanks.map((t) => ({ name: t.name, station: t.station, volume: t.volume, top: t.top, height: t.height,
+                               foam: t.foam, lift: (t.volume / 1728) * WATER[water] })),
+    swamped: sw ? { ...sw, margin: BAIL_MARGIN, need, needFt3: need / WATER[water] } : null,
+    capsized: cap, scaleW,
     capacity: { pounds: capacity, fraction, rule: outboard ? '33 CFR 183.35' : '33 CFR 183.37',
                 at: atCapacity },
   };

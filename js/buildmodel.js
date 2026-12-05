@@ -324,6 +324,7 @@ export function buildModel(project, opts = {}) {
   push('gunwales', 'Inwales and outwales, laminated along the sheer', ids((p) => p.outfit && p.step === 'gunwales'));
   push('risers', 'Risers along each side', ids((p) => p.outfit && p.step === 'risers'));
   push('thwarts', 'Thwarts', ids((p) => p.outfit && p.step === 'thwarts'));
+  push('tanks', 'Buoyancy tanks: bulkheads and tops, sealed', ids((p) => p.outfit && p.step === 'tanks'));
   push('floorboards', 'Floorboards, one panel a side', ids((p) => p.outfit && p.step === 'floorboards'));
 
   // ── the traced lines, for the overlay ───────────────────────────────

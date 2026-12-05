@@ -1028,3 +1028,187 @@ test('with frames in, the floors rise until each frame\'s ring opens a floorboar
   const ripped = m.sources.outfit.stock.filter((q) => /slat/.test(q.name) && q.w < 3.5);
   for (const q of ripped) assert.ok(q.w >= 1.75 && /ripped/.test(q.note));
 });
+
+// ─── phase 4: weights and centres; phase 3: trim, heel, swamped, capsized ──
+
+import { planeArea, railVolume, boatMass, partMass } from '../js/mass.js';
+import { prepareHull, floatTrimmed, heelCurve, heelUnder, swamped, capsized } from '../js/stability.js';
+import { hydroReport, sectionBelow } from '../js/hydro.js';
+
+const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
+
+test('mass: a flat plate and a swept stick, any way up', () => {
+  // A 10 x 4 plate standing in the x = 5 plane, tilted: area and centre.
+  const plate = planeArea([{ x: 5, y: 0, z: 0 }, { x: 5, y: 10, z: 0 }, { x: 5, y: 10, z: 4 }, { x: 5, y: 0, z: 4 }]);
+  close(plate.area, 40, 1e-9, 'area'); close(plate.c.y, 5, 1e-9, 'cy'); close(plate.c.z, 2, 1e-9, 'cz');
+  // An L-shape: the re-entrant corner has to subtract, not add.
+  const ell = planeArea([{ x: 0, y: 0, z: 0 }, { x: 4, y: 0, z: 0 }, { x: 4, y: 1, z: 0 }, { x: 1, y: 1, z: 0 },
+                         { x: 1, y: 3, z: 0 }, { x: 0, y: 3, z: 0 }]);
+  close(ell.area, 6, 1e-9, 'L area');
+  // A 1 x 2 stick 30 long along a diagonal.
+  const r = (t) => { const x = t * 0.6, y = t * 0.8; return [{ x, y, z: 0 }, { x, y, z: 2 }, { x: x - 0.8, y: y + 0.6, z: 2 }, { x: x - 0.8, y: y + 0.6, z: 0 }]; };
+  const st = railVolume([r(0), r(15), r(30)]);
+  close(st.volume, 60, 1e-6, 'stick volume'); close(st.c.z, 1, 1e-9, 'stick cz');
+  // Jigs are not boat.
+  assert.equal(partMass({ kind: 'strongback', box: {} }), null);
+  assert.equal(partMass({ kind: 'mold', target: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 1 }], thickness: 1 }), null);
+});
+
+test('mass: the boat\'s weight agrees with the cut parts, and its centre is inside it, on the centreline', () => {
+  const p = floored([{ type: 'frames' }]);
+  p.features.push({ type: 'gunwales' }, { type: 'thwarts' });
+  const m = buildModel(p, LAPPED);
+  const mass = boatMass(m);
+  const b = m.bounds;
+  assert.ok(mass.cg.x > b.x0 && mass.cg.x < b.x1 && mass.cg.z > b.z0 && mass.cg.z < b.z1);
+  close(mass.cg.y, 0, 1e-6, 'on the centreline');
+  for (const k of ['planking', 'backbone', 'frames', 'floors', 'sheer', 'seats']) assert.ok(mass.groups.some((g) => g.key === k), k);
+  // The planks' area on the hull equals their flat area: a developed plank is not stretched.
+  const flat = m.parts.filter((q) => q.kind === 'panel').reduce((s, q) => s + Math.abs(q.loop.map((i) => q.flat[i]).reduce((a, u, i, P) => {
+    const v = P[(i + 1) % P.length]; return a + u.u * v.v - v.u * u.v; }, 0)) / 2, 0);
+  const onHull = m.parts.filter((q) => q.kind === 'panel').reduce((s, q) => s + (partMass(q).volume / q.thickness), 0);
+  close(onHull / flat, 1, 0.02, 'panel area on the hull against flat');
+  close(mass.total, mass.bare * 1.15, 1e-9, 'allowance');
+});
+
+// A rectangular barge 120 long, 48 wide, 20 deep: everything has a closed form.
+const BOX = () => {
+  const sections = [];
+  for (let x = 0; x <= 120; x += 10) sections.push({ x, end: null, points: [{ x, y: 0, z: 0 }, { x, y: 24, z: 0 }, { x, y: 24, z: 20 }] });
+  return prepareHull(sections);
+};
+const W6 = (120 * 48 * 6 / 1728) * 62.4;                     // 6" draft in fresh water
+
+test('stability: a box floats, trims and heels as the textbook says', () => {
+  const hull = BOX();
+  const level = floatTrimmed(hull, W6, { x: 60, z: 10 });
+  close(level.draft, 6, 1e-6, 'draft'); close(level.trim, 0, 1e-6, 'level'); close(level.freeboard, 14, 1e-6, 'freeboard');
+  // Weight 10" forward of the middle: bow down until the buoyancy is under it.
+  // For a box, slope = 12 T e / L^2 = 0.05 with T the draft at the weight.
+  const fwd = floatTrimmed(hull, W6, { x: 70, z: 10 });
+  close(fwd.lcb, 70, 1e-3, 'lcb under the weight'); close(fwd.slope, 0.05, 1e-4, 'slope'); assert.ok(fwd.trim > 0);
+  // GM = KB + BM - KG = 3 + 48^2/(12*6) - 10 = 25; wall-sided GZ until the bilge lifts at 14 deg.
+  const hc = heelCurve(hull, W6, { x: 60, z: 10 }, level, { step: 5, max: 90 });
+  close(hc.gm, 25, 0.05, 'GM');
+  const wall = (d) => { const p = (d * Math.PI) / 180; return Math.sin(p) * (25 + 16 * Math.tan(p) ** 2); };
+  close(hc.at(10).gz, wall(10), 0.01, 'GZ at 10 deg');
+  // The water reaches the low gunwale where the deck edge meets it - past the wall-sided 30.3 deg, since the bilge is out.
+  assert.ok(hc.downflood > 30 && hc.downflood < 40, `downflood ${hc.downflood}`);
+  const at = hc.at(hc.downflood);
+  close(-24 * Math.sin(hc.downflood * Math.PI / 180) + 20 * Math.cos(hc.downflood * Math.PI / 180), at.T, 0.05, 'gunwale at the water');
+  // A weight moved out: GZ balances its arm.
+  const d = heelUnder(hc, W6, 200, 24);
+  close(hc.at(d).gz, (200 * 24 / W6) * Math.cos(d * Math.PI / 180), 0.01, 'balanced');
+  assert.equal(heelUnder(hc, W6, 2000, 24), null, 'too much to hold up');
+});
+
+test('swamped and capsized: a box with a tank in one end', () => {
+  const hull = BOX();
+  const slices = [];
+  for (let x = 0.5; x < 30; x += 1) {
+    const zs = [], cum = [];
+    for (let z = 0; z <= 10 + 1e-9; z += 0.25) { zs.push(z); cum.push(48 * z); }
+    slices.push({ x, dx: 1, zs, cum });
+  }
+  const tank = { top: 10, volume: 30 * 48 * 10, slices };
+  // 500 lb over the tank's middle: it sinks into the tank until the tank's
+  // submerged air weighs 500 lb of water.
+  const sw = swamped(hull, [tank], [], 500, { x: 15, z: 5 });
+  close(sw.T, (500 * 1728) / 62.4 / (30 * 48), 1e-6, 'swamped waterline'); close(sw.trim, 0, 1e-6, 'level');
+  // The same weight amidships: the tank is all at one end, so it trims down at the other.
+  const off = swamped(hull, [tank], [], 500, { x: 60, z: 5 });
+  assert.ok(off.trim > 0, 'down by the bow');
+  // More than the tank can hold.
+  const sink = swamped(hull, [tank], [], 1000, { x: 15, z: 5 });
+  assert.ok(sink.sinks); close(sink.short, 1000 - (tank.volume / 1728) * 62.4, 1e-6, 'short by');
+  const cap = capsized([tank], [{ volume: 1728, x: 0, z: 0 }], 500);
+  close(cap.lift, (tank.volume / 1728) * 62.4 + 62.4, 1e-9, 'air and wood'); assert.ok(cap.floats);
+});
+
+const tanked = (extra = [], params) => {
+  const p = floored(extra);
+  p.features.push({ type: 'thwarts' }, { type: 'buoyancy', ...(params ? { params } : {}) });
+  return p;
+};
+
+test('tanks: volume from the slices agrees with the section areas, and the parts fit', () => {
+  const m = buildModel(tanked(), LAPPED);
+  const tanks = m.sources.outfit.tanks;
+  assert.equal(tanks.length, 2);
+  // A second path to each volume: hydro's polygon areas of the mould-line
+  // sections below the top, integrated along x between the tank's ends.
+  const secs = m.sources.planked.filter((s) => s.points.length >= 2 && s.station !== 'TRANSOM' && s.station !== 'STEM');
+  for (const t of tanks) {
+    const rows = secs.filter((s) => s.x >= t.x0 - 1e-6 && s.x <= t.x1 + 1e-6)
+      .map((s) => ({ x: s.x, A: 2 * sectionBelow(s.points.map((q) => ({ y: q.y, z: q.z })), t.top).area }));
+    let V = 0;
+    for (let i = 0; i + 1 < rows.length; i++) V += ((rows[i].A + rows[i + 1].A) / 2) * (rows[i + 1].x - rows[i].x);
+    const lo = rows[0].x, hi = rows[rows.length - 1].x;
+    // The slices reach the ends of the boat; compare over the stations both cover.
+    let S = 0;
+    for (const sl of t.slices) if (sl.x >= lo && sl.x <= hi) S += sl.cum[sl.cum.length - 1] * sl.dx;
+    close(S / V, 1, 0.03, `${t.name} volume`);
+  }
+  const bad = fitCheck(m).filter((f) => /outfit-fit|floorboards|buoyancy/.test(f.check) && f.level !== 'note');
+  assert.deepEqual(bad.map((f) => f.title), []);
+  assert.ok(m.parts.some((q) => /^outfit-bulkhead-/.test(q.id)) && m.parts.some((q) => /^outfit-tanktop-/.test(q.id)));
+  assert.ok(m.steps.some((s) => s.id === 'tanks'));
+  // The floorboards stop at the bulkheads and rest on their ledgers.
+  for (const s of m.parts.filter((q) => q.slat)) {
+    for (const t of tanks) assert.ok(s.slat.x1 <= t.x || s.slat.x0 >= t.x, `${s.name} passes the ${t.name}`);
+  }
+});
+
+test('tanks: a tank top or bulkhead off the planking is caught', () => {
+  const m = buildModel(tanked(), LAPPED);
+  const top = m.parts.find((q) => /^outfit-tanktop-/.test(q.id));
+  top.contacts = top.contacts.map((c) => ({ ...c, z: c.z + 0.5, y: c.y - 0.5 }));
+  assert.ok(fitCheck(m).some((f) => f.check === 'outfit-fit' && f.parts.includes(top.id)));
+});
+
+test('tanks: a mould left in at the bulkhead station is the bulkhead', () => {
+  const m = buildModel(tanked([{ type: 'frames' }]), LAPPED);
+  for (const t of m.sources.outfit.tanks) {
+    assert.ok(t.bulkhead.frame);
+    assert.equal(m.sources.frames.frames.get(String(t.station)).mode, 'below');
+  }
+  assert.ok(!m.parts.some((q) => /^outfit-bulkhead-/.test(q.id)));
+  const bad = fitCheck(m).filter((f) => /outfit-fit|floorboards|frame/.test(f.check) && f.level !== 'note');
+  assert.deepEqual(bad.map((f) => f.title), []);
+});
+
+test('the Float report: trimmed under its weight, heeled, and better off swamped with tanks', () => {
+  const S = { ...LAPPED };
+  const bare = hydroReport(floored([{ type: 'thwarts' }]), S, { crew: 150 });
+  const tk = hydroReport(tanked(), S, { crew: 150 });
+  for (const r of [bare, tk]) {
+    close(r.trimLoaded.lcb, r.all.x, 0.05, 'buoyancy under the weight');
+    assert.ok(r.heel.gm > 0 && r.heel.curve.length > 5);
+    assert.ok(r.crewAt.on && r.crewAt.z > r.keel);
+    assert.ok(r.capsized.lift > 0);
+  }
+  assert.equal(bare.tanks.length, 0);
+  assert.ok(tk.tanks.length === 2 && tk.tanks.every((t) => t.volume > 0));
+  const lift = (r) => (r.swamped.sinks ? r.swamped.lift - (r.hull + r.crew) : r.swamped.freeboard);
+  assert.ok(tk.swamped.lift > bare.swamped.lift, 'tanks add lift');
+  assert.ok(tk.capsized.spare > bare.capsized.spare);
+  assert.ok(Number.isFinite(lift(tk)));
+});
+
+test('tanks: with one floor between the bulkheads, the floorboards rest on it and on the bulkhead ledgers', () => {
+  // Found on the Pooduck: bulkheads at 1 and 3 left only the floor at 2, and
+  // the floorboards were dropped for want of a second floor.
+  for (const extra of [[], [{ type: 'frames' }]]) {
+    const p = tanked(extra, { foam: false, thickness: 0.5, tanks: [
+      { name: 'Stern tank', end: 'aft', station: '2', height: 9 }, { name: 'Bow tank', end: 'fore', station: '4', height: 9 }] });
+    p.features.find((f) => f.type === 'floors').params = { stations: { 1: false, 5: false } };
+    const m = buildModel(p, LAPPED);
+    assert.equal(m.sources.outfit.floors.floors.filter((f) => f.x > 40 && f.x < 80).length, 1);
+    const slats = m.parts.filter((q) => q.slat && q.side === 'port');
+    assert.ok(slats.length >= 1, `slats with ${extra.length ? 'frames' : 'no frames'}`);
+    for (const s of slats) { assert.ok(s.slat.x0 > 40 && s.slat.x1 < 80); }
+    assert.ok(m.parts.some((q) => /^outfit-ledger-/.test(q.id)));
+    const bad = fitCheck(m).filter((f) => f.check === 'floorboards');
+    assert.deepEqual(bad.map((f) => f.title), []);
+  }
+});

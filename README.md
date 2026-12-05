@@ -422,29 +422,54 @@ it is only loaded when the Build tab opens.
 The hull's own sections, at the build scale and on the hull lines, integrated
 below a waterline: each section's immersed area is exact for its polygon, and
 the planking's fairing sections (every ~2% of the length) make the integration
-along the boat close. Level trim.
+along the boat close.
 
-For four conditions (hull only, with your crew and gear aboard, at capacity,
-and water at the sheer) it gives weight, draft, least freeboard, waterline
-length and beam, pounds per inch, the centre of buoyancy from station 0, KM,
-and the block and prismatic coefficients. Below that is a table of
-displacement against draft, an inch at a time.
+- **What it weighs, and where.** Every part's weight comes from its shape as
+  it stands in the Build tab, times its thickness and density:
+  - plywood for the planks, the transom, the knees, floors and tanks;
+  - timber for the backbone, thwarts, gunwales, risers and floorboards.
 
-- **Hull weight** is estimated from the cut parts (plank and transom area ×
-  plywood thickness × density, plus the keel and stem) with 15% for glue,
-  fastenings and paint. Frames, gunwales and seats are not in the cut list
-  yet, so they are not in the weight. Type in a weighed figure when you have
-  one.
+  Its centre comes from where it stands. On top is 15% for glue, fastenings
+  and paint, spread like the wood. A table gives each group's weight and
+  centre, the boat's centre of gravity, and the crew's. The crew sit on the
+  first thwart, their weight taken 10″ above the seat. A weight you type in
+  keeps the parts' centre.
+- **Floating where the weight is.** Hull only and with the crew aboard are
+  sunk and trimmed until the centre of buoyancy is right under the centre of
+  gravity. The table gives each one's draft, trim and least freeboard. At
+  capacity and water-at-the-sheer stay level, as the capacity rule has them.
+- **Will it stay upright?** At the trim it floats at, the hull is heeled 5°
+  at a time and sunk until it still displaces its weight. The righting arm
+  (GZ) is how far outboard of the weight the buoyancy then pushes up.
+  - It is drawn against heel, with a crosshair to read off, and a table.
+  - GM is the curve's slope at upright.
+  - The downflooding angle is where the water first comes over the low
+    gunwale, the limit for an open boat.
+  - Two checks: the crew shifting a foot to one side, and moving right out to
+    the gunwale.
+- **Swamped and capsized.** Full of water, what holds the boat up is the air
+  sealed in its tanks and the wood itself.
+  - **Swamped**, with the crew aboard at full weight (the cautious case), it
+    has to float with the sheer at least 3″ out of the water so it can be
+    bailed.
+  - **Capsized**, the air and the wood must outweigh the boat.
+
+  Each says what it would take: how much more air, or which end needs a
+  bigger tank.
 - **Capacity** is the US Coast Guard capacity-plate rule: 3/10 of (maximum
   displacement − boat weight) for oars or a motor of 2 hp or less (33 CFR
   183.37), 1/5 for outboards (183.35). It is quoted as that rule; it certifies
   nothing.
-- **Where the weight goes**: to float level, the load has to be centred over
-  the centre of buoyancy at the loaded waterline. The tab says where that is.
 
-See DESIGN-SPEC.md for where this is going: features (frames, gunwales,
-seats, buoyancy, rig) that carry their own weight, so the tab can give the
-whole boat's trim and stability.
+Checked against a box barge, where every answer has a closed form:
+- draft;
+- the trim slope 12·T·e/L²;
+- GM = KB + BM − KG;
+- the wall-sided GZ formula;
+- the swamped waterline on a tank.
+
+Each tank's volume is also checked two ways: from slices of the hull's
+breadths, and from the sections' polygon areas.
 
 ### The rest of the boat (the Outfit tab)
 
@@ -508,6 +533,30 @@ the strongback. The next step cuts them out to frames. Two checks:
 The frames' weight counts in the Float tab. Set the plank thickness: without
 it the moulds are cut to the outside of the planking, and a mould left in
 would be a plank thickness too big. The Build tab says so.
+
+### Buoyancy tanks
+
+Switch on **Buoyancy tanks** and the ends of the boat are closed off and
+sealed:
+- a stern tank from a bulkhead to the transom, under the stern sheets;
+- a bow tank from a bulkhead to the stem.
+
+Each bulkhead stands at a station. Left on automatic, that's the station
+nearest a fifth of the length in from the transom, or nearer a third in from
+the stem, where the bow is finer. Each tank's top is flat, at seat height
+(9″ above the keel by default).
+- **Where a mould stays in at that station, it is the bulkhead,** left solid
+  below the tank top. Otherwise the bulkhead is cut from the station's
+  section: joggled to the laps and notched over the hog.
+- **Both are glued up from the plank ply and nested,** like the tank tops.
+- **The floorboards stop at the bulkheads,** their ends on a ledger screwed
+  across each bulkhead's face.
+- **Foam instead of air** floats the same and cannot leak, but weighs about
+  2 lb a cubic foot.
+
+The Float tab checks the tanks swamped and capsized. On the Pooduck the bow
+tank's bulkhead has to come back to STN 3. At 3½, the boat swamps down by the
+bow with the bow under.
 
 ### Floors and floorboards
 
@@ -1109,9 +1158,10 @@ npm run serve
 ## Not there yet
 
 - **The rest of the outfit.** Gunwales, breasthook, quarter knees, thwarts,
-  risers, moulds left in as frames, floors and floorboards are in (the Outfit
-  tab). Sawn frames at any position, steam-bent ribs, buoyancy, rowing and the
-  rig are not yet; DESIGN-SPEC.md has the order.
+  risers, moulds left in as frames, floors, floorboards and buoyancy tanks
+  are in (the Outfit tab), and the Float tab floats the whole boat. Sawn frames
+  at any position, steam-bent ribs, side tanks, rowing and the rig are not
+  yet; DESIGN-SPEC.md has the order.
 - **Laps in 3D.** Every lapstrake plank is developed on the mould line, so in
   the Build view the thick planks pass through each other at a lap rather than
   the upper one riding outside the lower. The cut shapes are right; the picture
