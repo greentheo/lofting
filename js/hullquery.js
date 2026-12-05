@@ -15,6 +15,8 @@
 // Coordinates are the boat's, in scaled inches: x forward, y to port, z up.
 // Half-breadths are positive; a feature mirrors itself to starboard.
 
+import { DEFAULT_PLANK } from './defaults.js';
+
 /** Half-breadth of one section at height z: its furthest crossing, or null above the sheer. */
 export function sectionBreadth(points, z) {
   const top = Math.max(...points.map((p) => p.z));
@@ -55,7 +57,7 @@ function along(pts, key, val, at) {
  * @param {{plankShown?: number}} opts  plank thickness to put the outside at
  */
 export function hullQuery(planked, opts = {}) {
-  const plank = opts.plankShown ?? 0.25;
+  const plank = opts.plankShown ?? DEFAULT_PLANK;
   const aft = planked.find((s) => s.station === 'TRANSOM') || null;
   const fore = planked.find((s) => s.station === 'STEM') || null;
   const inner = planked.filter((s) => s !== aft && s !== fore && s.points.length >= 2)

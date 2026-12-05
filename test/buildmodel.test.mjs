@@ -744,7 +744,7 @@ test('the outfit is built on the hull, after the turn, and fits the planks', () 
 });
 
 test('the outfit\'s plywood goes on the cut sheets; its lumber on the stock list', () => {
-  const { parts, outfit } = collectParts(outfitted(), OPTS);
+  const { parts, outfit } = collectParts(outfitted(), { ...OPTS, plankThickness: 0.25 });
   const bh = parts.find((q) => q.id === 'outfit-breasthook');
   assert.ok(bh, 'the breasthook is not a cut part');
   assert.equal(bh.qty, 3, 'three layers of 1/4" make 3/4"');
@@ -811,7 +811,7 @@ test('the lumber stock list is in the package when there is an outfit, and says 
 
 test('the outfit reaches the nest and the PDF, not just the Outfit tab', async () => {
   const { buildBookPdf } = await import('../js/packages.js');
-  const pdf = buildBookPdf(outfitted(), OPTS);
+  const pdf = buildBookPdf(outfitted(), { ...OPTS, plankThickness: 0.25 });
   const nested = pdf.pkg.nest.sheets.flatMap((s) => s.placed).map((q) => JSON.stringify(q).match(/outfit-[a-z-]+/)?.[0]).filter(Boolean);
   assert.ok(nested.includes('outfit-breasthook'), 'the breasthook is not on a sheet');
   assert.equal(nested.filter((n) => n === 'outfit-quarter-knee').length, 6, 'six knee layers on the sheets');
@@ -937,4 +937,13 @@ test('a plank run out to nothing at a station gets no joggle, not one as deep as
   assert.ok(j.planks[0].runOut && !j.planks[1].runOut);
   assert.equal(j.steps.length, 2);
   assert.ok(Math.abs(j.steps[0].from - 0.25) < 1e-9 && Math.abs(j.steps[0].s - 0.9) < 0.01);
+});
+
+test('a new project assumes 1/2" planking; a saved project keeps what it says', () => {
+  assert.equal(new Project().output.plankThickness, 0.5);
+  assert.equal(new Project({ output: { plankThickness: 0 } }).output.plankThickness, 0,
+    'a project whose lines are the mould line stays that way');
+  // With 0 set, the nominal planks drawn outside the lines are 1/2" too.
+  const m = buildModel(skiff(), { ...OPTS, plankThickness: 0 });
+  assert.equal(m.plankShown, 0.5);
 });

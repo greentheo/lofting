@@ -17,6 +17,7 @@
 
 import { plankedSections } from './cadexport.js';
 import { collectParts } from './cadexport.js';
+import { DEFAULT_PLANK } from './defaults.js';
 
 export const WATER = { fresh: 62.4, salt: 64.0 };        // lb per cubic foot
 const IN3_PER_FT3 = 1728;
@@ -225,7 +226,7 @@ export function hullWeight(project, settings = {}, opts = {}) {
   const { plyDensity = 34, timberDensity = 40, allowance = 0.15 } = opts;
   const scale = settings.scale || 1;
   const ply = opts.plyThickness > 0 ? opts.plyThickness
-    : settings.plankThickness > 0 ? settings.plankThickness : 0.25;
+    : settings.plankThickness > 0 ? settings.plankThickness : DEFAULT_PLANK;
   const { parts, outfit } = collectParts(project, { ...settings, mirror: false });
   const siding = Math.max(0.15, (settings.backboneThickness ?? 0.75) * scale * 1.5);
   const lines = [];

@@ -24,6 +24,7 @@ import { usableStock } from './nesting.js';
 import { stripTriangles } from './fold.js';
 import { mouldFull, frameFull } from './frames.js';
 import { featureParams } from './outfit.js';
+import { DEFAULT_PLANK } from './defaults.js';
 
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 
@@ -233,8 +234,8 @@ export function buildModel(project, opts = {}) {
   // The panels are developed on the INSIDE of the planking - the mould line -
   // so the plank's thickness lies outboard of them, out to the hull's lines.
   // With no thickness set the lines are taken as the mould line too, and a
-  // nominal quarter inch is drawn so there is something to see.
-  const plankShown = settings.plankThickness > 0 ? settings.plankThickness : 0.25 * scale;
+  // nominal half inch (DEFAULT_PLANK) is drawn so there is something to see.
+  const plankShown = settings.plankThickness > 0 ? settings.plankThickness : DEFAULT_PLANK * scale;
   const strakes = planking ? planking.strakes : [];
   const stationNames = planking ? planking.stations : [];
   const panels = planking ? planking.panels : [];

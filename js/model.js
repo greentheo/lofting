@@ -7,6 +7,7 @@
 // Stations live on the project, not the view: they are the same frames in both.
 
 import { Calibration } from './geom.js';
+import { DEFAULT_PLANK } from './defaults.js';
 
 export const VIEW_TYPES = {
   profile: {
@@ -114,7 +115,7 @@ export class Project {
     this.mask = { threshold: 160, adaptive: false, ...(data.mask || {}) };
     this.snap = { enabled: true, radius: 8, ...(data.snap || {}) };
     this.output = { unitMode: 'fie', scale: 1, extrapolate: 0.5,
-                    plankThickness: 0, mirrorSections: false, dxfUnits: 'in',
+                    plankThickness: DEFAULT_PLANK, mirrorSections: false, dxfUnits: 'in',
                     bottomStrakes: 1, sideStrakes: 1, lap: 0, lapEdge: 'upper', sheetLength: 96, sheetWidth: 48,
                     partsOff: [], loftGrid: 6, paper: 'letter', rotations: 4, backboneThickness: 0.75, setupHeight: null,
                     ...(data.output || {}) };

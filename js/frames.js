@@ -25,6 +25,7 @@
 // keel to sheer - the order the section points run in.
 
 import { featureParams } from './outfit.js';
+import { DEFAULT_PLANK } from './defaults.js';
 
 const seg = (a, b) => Math.hypot(b.y - a.y, b.z - a.z);
 
@@ -234,7 +235,7 @@ export const MOULD_MODES = {
 export function mouldFrames(sections, planking, settings, p, sticks = []) {
   const frames = new Map();
   const findings = [];
-  const t = settings.plankThickness > 0 ? settings.plankThickness : 0.25 * (settings.scale || 1);
+  const t = settings.plankThickness > 0 ? settings.plankThickness : DEFAULT_PLANK * (settings.scale || 1);
   const lapped = settings.lap > 0;
   if (!(settings.plankThickness > 0)) {
     findings.push({

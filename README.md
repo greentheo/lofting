@@ -318,7 +318,7 @@ off the sheet. The planks are translucent so the moulds stay visible through the
 
 Planks are drawn with their **thickness**. The developed panel is the inside face,
 on the moulds, and the plank thickness lies outboard of it. With the thickness
-set to 0, the lines are taken as the mould line and a nominal ¼″ is drawn, with a
+set to 0, the lines are taken as the mould line and a nominal ½″ is drawn, with a
 note saying so. That is right for a plan drawn to the inside of the planking. The
 transom is drawn the backbone thickness, inboard of its face.
 
@@ -1048,7 +1048,8 @@ zero on flat chine panels and shrinks as you add strakes.
 
 ### Two things that will bite you
 
-**Plank thickness.** With it left at zero these are *outside-of-planking* hull
+**Plank thickness.** A new project starts at ½″ plywood (`js/defaults.js`);
+change it to what you are planking with. Set to zero, these are *outside-of-planking* hull
 lines. Cut molds to that and the boat comes out two plank thicknesses fat. Set
 the thickness and sections are offset inboard along their own normals — and
 anchored back onto the centreline, so mirrored halves meet without a notch.

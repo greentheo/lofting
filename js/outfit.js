@@ -16,6 +16,7 @@
 // inches and do not scale with the boat. Positions along the boat do.
 
 import { hullQuery } from './hullquery.js';
+import { DEFAULT_PLANK } from './defaults.js';
 
 export const FEATURES = {
   frames: {
@@ -249,7 +250,7 @@ function breasthook(hq, p, ctx, W) {
   const pl = plate(pts, M, eu, ev);
   const layers = Math.max(1, Math.round(p.thickness / ctx.ply));
   out.sheet.push(sheetPart('outfit-breasthook', 'Breasthook', pl.flat, layers, ctx,
-    `glue up ${layers} layer${layers > 1 ? 's' : ''} of ${fmtIn(ctx.ply)} ply; inwales butt into the arm ends`));
+    `glue up ${layers} layer${layers > 1 ? 's' : ''} of ${fmtIn(ctx.ply)} ply${glued(layers, ctx.ply, p.thickness)}; inwales butt into the arm ends`));
   out.model.push({
     id: 'outfit-breasthook', kind: 'board', outfit: true, feature: 'breasthook', step: 'knees',
     name: 'Breasthook', flat: pl.flat, target: pl.target, thickness: layers * ctx.ply, toward: DOWN, side: null,
@@ -297,7 +298,7 @@ function quarterKnees(hq, p, ctx, W) {
   const pl = plate(pts.map((q) => ({ ...q, z: T.z - (n.x * (q.x - T.x) + n.y * (q.y - T.y)) / n.z })), T, eu, ev);
   const layers = Math.max(1, Math.round(p.thickness / ctx.ply));
   out.sheet.push(sheetPart('outfit-quarter-knee', 'Quarter knee', pl.flat, 2 * layers, ctx,
-    `glue up ${layers} layer${layers > 1 ? 's' : ''} each; cut half face-down for starboard`));
+    `glue up ${layers} layer${layers > 1 ? 's' : ''} each${glued(layers, ctx.ply, p.thickness)}; cut half face-down for starboard`));
   for (const [side, f] of [['port', (q) => q], ['stbd', mirror]]) {
     out.model.push({
       id: `outfit-quarter-knee-${side}`, kind: 'board', outfit: true, feature: 'quarterKnees', step: 'knees',
@@ -419,6 +420,9 @@ function sheetPart(id, name, flat, qty, ctx, note) {
   };
 }
 
+/** What a glue-up comes to, said only when the plank ply does not make the thickness asked for. */
+const glued = (n, ply, want) => (Math.abs(n * ply - want) > 1e-6 ? ` = ${fmtIn(n * ply)} (${fmtIn(want)} asked; nearest in this ply)` : '');
+
 const fmtIn = (v) => `${(Math.round(v * 16) / 16).toString()}″`;
 
 /**
@@ -433,11 +437,11 @@ export function buildOutfit(project, planked, settings = {}) {
   const features = FEATURE_ORDER.filter((t) => on(t));
   if (!features.length || !planked?.length) return { ...all, features };
   const scale = settings.scale || 1;
-  const plankShown = settings.plankThickness > 0 ? settings.plankThickness : 0.25 * scale;
+  const plankShown = settings.plankThickness > 0 ? settings.plankThickness : DEFAULT_PLANK * scale;
   const hq = hullQuery(planked, { plankShown });
   // Knees and the breasthook are glued up from the same ply as the planks, so
   // they nest on the same sheets.
-  const ctx = { ply: settings.plankThickness > 0 ? settings.plankThickness : 0.25, scale };
+  const ctx = { ply: settings.plankThickness > 0 ? settings.plankThickness : DEFAULT_PLANK, scale };
   const merge = (r) => { for (const k of Object.keys(all)) all[k].push(...r[k]); };
 
   const g = on('gunwales');
