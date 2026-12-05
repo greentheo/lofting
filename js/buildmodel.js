@@ -19,14 +19,13 @@ import { prepareSections, collectParts } from './cadexport.js';
 import { endSections } from './transom.js';
 import { backboneParts } from './backbone.js';
 import { stationLabel, stemPostText } from './setup.js';
-import { formatLength } from './units.js';
+import { formatLength, slug } from './units.js';
 import { usableStock } from './nesting.js';
 import { stripTriangles } from './fold.js';
 import { mouldFull, frameFull } from './frames.js';
 import { featureParams } from './outfit.js';
 import { DEFAULT_PLANK } from './defaults.js';
 
-const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 
 const SIDES = [{ side: 'port', sign: 1 }, { side: 'stbd', sign: -1 }];
 

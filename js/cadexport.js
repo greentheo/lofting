@@ -15,10 +15,9 @@ import { buildOutfit, featureParams } from './outfit.js';
 import { mouldFrames, mouldFull } from './frames.js';
 import { planFloors, buildFloors } from './floors.js';
 import { planTanks, buildTanks, framesWithTanks } from './buoyancy.js';
-import { formatLength } from './units.js';
+import { formatLength, slug } from './units.js';
 import { namePlacement, notePlacements, markPlacements } from './labels.js';
 
-const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 const pad = (s) => String(s).padStart(2, '0');
 
 /**

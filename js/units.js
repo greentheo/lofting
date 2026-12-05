@@ -156,3 +156,16 @@ export function parseSpacingChain(text) {
   }
   return { positions, errors };
 }
+
+// Vulgar fractions spelled out, so "3½" and "3" never make the same name.
+const FRACTION_WORDS = { '½': 'half', '¼': 'quarter', '¾': 'three-quarters', '⅛': 'eighth',
+                         '⅜': 'three-eighths', '⅝': 'five-eighths', '⅞': 'seven-eighths' };
+
+/**
+ * A name safe for a part id or a file name: lower case, runs of anything else
+ * one hyphen. Station 3½ is "3-half", not "3" - the two must not collide.
+ */
+export function slug(s) {
+  return String(s ?? '').replace(/[½¼¾⅛⅜⅝⅞]/g, (c) => `-${FRACTION_WORDS[c]}`)
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
+}

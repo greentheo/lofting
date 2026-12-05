@@ -12,6 +12,7 @@
 
 import { stationLabel } from './setup.js';
 import { catmullRom } from './geom.js';
+import { slug } from './units.js';
 
 export const BACKBONE = [
   { key: 'keel', test: /keel|rabbet|hog/i, up: true,
@@ -238,7 +239,6 @@ export function backboneParts(project, opts = {}) {
   return out;
 }
 
-const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 
 /** Cut a drawn timber into stock-length pieces, marking the stations it crosses. */
 function splitOutline(t, stations, maxLength) {

@@ -25,11 +25,10 @@ import { pinNotes } from './fixes.js';
 import { centrelineDrift } from './sections.js';
 import { unplaceable } from './labels.js';
 import { dxfDocument, polyline, text as dxfText, zipStore } from './dxf.js';
-import { formatLength } from './units.js';
+import { formatLength, slug } from './units.js';
 import { layoutParts, partsPageBox, layoutStockSheets, layoutLoftSheets, layoutTable,
          layoutDrawing, pdfDocument, niceRatio, PAPER } from './pdf.js';
 
-const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 const csv = (rows) => rows
   .map((r) => r.map((c) => (/[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : c)).join(','))
   .join('\n');

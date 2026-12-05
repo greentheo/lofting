@@ -1300,3 +1300,21 @@ test('tank search: the answer does not depend on where the tanks are now (frames
     assert.ok(Math.abs(u.freeboard - t.freeboard) < 0.5, `${t.stations}@${t.heights}: ${t.freeboard} vs ${u.freeboard}`);
   }
 });
+
+test('a half station gets its own mould and its own files, not station 3\'s', async () => {
+  // Found on the Pooduck: "3½" made "mold-3" and "station-3.dxf", the same as
+  // station 3, and one overwrote the other in the .zip.
+  const { buildPackage } = await import('../js/packages.js');
+  const p = skiff();
+  const s3 = p.stations.find((s) => s.name === '3'), s4 = p.stations.find((s) => s.name === '4');
+  p.setStations([...p.stations, { name: '3½', x: (s3.x + s4.x) / 2 }]);
+  const m = buildModel(p, LAPPED);
+  const ids = m.parts.map((q) => q.id);
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
+  assert.ok(ids.includes('mold-3') && ids.includes('mold-3-half'));
+  const pkg = buildPackage(p, LAPPED);
+  const names = pkg.groups ? pkg.groups.flatMap((g) => (g.files || []).map((f) => f.name))
+    : (await import('../js/packages.js')).packageManifest(pkg).flatMap((g) => (g.files || []).map((f) => f.name));
+  assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []);
+  assert.ok(names.some((n) => /station-3-half\.dxf$/.test(n)));
+});
