@@ -98,6 +98,7 @@ export function createViewer(host, cb = {}) {
   let pinObjects = [];          // what setPins drew, to take away again
   let pickFn = null;            // set while placing a pin: a click reports where
   let overlays = { curves: null, joins: [] };
+  let water = null;             // the water plane and its line round the hull
   const state = { time: 0, explode: 0, playing: false, heat: '', oneSide: false,
                   moulds: true, labels: true, curves: false, joins: true, selected: null };
   let pivot = new THREE.Vector3(), lift = 0;
@@ -111,6 +112,40 @@ export function createViewer(host, cb = {}) {
     world.traverse((o) => { o.geometry?.dispose?.(); });
     parts = new Map();
     overlays = { curves: null, joins: [] };
+    water = null;
+  }
+
+  /**
+   * The water, in the hull's own coordinates so it turns over with it: a
+   * translucent sheet z = T + slope (x - xref) round the boat, with the hull's
+   * waterline cut out of it (unless it is full of water), and the line itself.
+   */
+  function setWater(w) {
+    if (water) { water.parent?.remove(water); water.traverse((o) => o.geometry?.dispose?.()); water = null; }
+    if (!w || !M || !hull || !(w.contour?.length >= 2)) { update(); return; }
+    const zAt = (x) => w.T + w.slope * (x - w.xref);
+    const b = M.bounds;
+    const L = b.x1 - b.x0, Y = Math.max(M.beam * 1.6, L * 0.35);
+    const port = w.contour, stbd = port.slice().reverse().map((q) => ({ ...q, y: -q.y }));
+    const loop = [...port, ...stbd].filter((q, i, a) => !i || Math.hypot(q.x - a[i - 1].x, q.y - a[i - 1].y) > 1e-6);
+    const shape = new THREE.Shape([
+      new THREE.Vector2(b.x0 - 0.3 * L, -Y), new THREE.Vector2(b.x1 + 0.3 * L, -Y),
+      new THREE.Vector2(b.x1 + 0.3 * L, Y), new THREE.Vector2(b.x0 - 0.3 * L, Y)]);
+    if (!w.inside) shape.holes.push(new THREE.Path(loop.map((q) => new THREE.Vector2(q.x, q.y))));
+    const geo = new THREE.ShapeGeometry(shape);
+    const pos = geo.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) pos.setZ(i, zAt(pos.getX(i)));
+    pos.needsUpdate = true;
+    const sheet = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      color: 0x1f78b4, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide }));
+    sheet.renderOrder = 2;
+    const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
+      loop.map((q) => new THREE.Vector3(q.x, q.y, q.z))), new THREE.LineBasicMaterial({ color: 0x8fdcff }));
+    line.renderOrder = 3;
+    water = new THREE.Group();
+    water.add(sheet, line);
+    hull.add(water);
+    update();
   }
 
   function setModel(model, opts = {}) {
@@ -537,6 +572,8 @@ export function createViewer(host, cb = {}) {
     }
 
     if (overlays.curves) overlays.curves.visible = state.curves;
+    // Water only once the boat is the right way up and off the strongback.
+    if (water) water.visible = turnT >= 0.999 && state.explode < 0.02;
     for (const line of overlays.joins) {
       const k = steps.findIndex((s) => s.parts.some((id) => parts.get(id)?.part.strake === line.userData.strake));
       line.visible = state.joins && k >= 0 && stepProgress(k) >= 1 && state.explode < 0.02
@@ -713,7 +750,7 @@ export function createViewer(host, cb = {}) {
     get playing() { return state.playing; },
     setExplode(e) { state.explode = e; update(); },
     setOption(name, value) { state[name] = value; update(name === 'heat'); },
-    select, flyTo, resize, setPins, setPickMode,
+    select, flyTo, resize, setPins, setPickMode, setWater,
     /** Back to the whole boat. */
     home() {
       if (!home) return;

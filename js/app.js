@@ -20,6 +20,7 @@ import { fitCheck } from './fitcheck.js';
 import { fixesFor, trialFix, findingKey, pinWhere } from './fixes.js';
 import { stationLabel } from './setup.js';
 import { hydroReport, SEATED_CG } from './hydro.js';
+import { placeTanks, applyPlacement } from './tankplace.js';
 import { FEATURES, FEATURE_ORDER, featureParams } from './outfit.js';
 import { MOULD_MODES } from './frames.js';
 import { stockList, feet } from './stock.js';
@@ -2532,7 +2533,9 @@ function renderFloat() {
   item(cz.floats, cz.floats
     ? `Capsized, it floats: the wood and the air lift ${lb(cz.lift)} against ${lb(cz.sinking)} of boat, ${lb(cz.spare)} to spare.`
     : `Capsized, it sinks: the wood and the air lift ${lb(cz.lift)} against ${lb(cz.sinking)} of boat.`);
-  host.append(checks, el('p', { class: 'note', text: 'Full of water, what holds it up is the air sealed in the tanks and '
+  host.append(checks);
+  if (r.tanks.length) host.append(tankPlaceCard(h, L, deg));
+  host.append(el('p', { class: 'note', text: 'Full of water, what holds it up is the air sealed in the tanks and '
     + 'the wood itself; glue, paint and fastenings only sink. The crew are counted at their full weight, as if sitting '
     + 'out of the water - the cautious case, since the water holds up part of anyone sitting in it. Upside down, the '
     + 'crew float themselves; metal gear (a motor, an anchor) would count against it.' }));
@@ -2546,6 +2549,115 @@ function renderFloat() {
       el('td', { text: `${Math.round(c.perInch)} lb` }), el('td', { text: fromStn0(c.lcb) })));
   }
   host.append(el('h4', { text: 'Displacement against draft' }), el('div', { class: 'tablewrap' }, curve));
+}
+
+/**
+ * "Where should the bulkheads go, and how high?" - every station pair that
+ * leaves the crew their room, at every tank height up to the sheer, floated
+ * swamped (tankplace.js). The stations themselves stay where the designer put
+ * them. With a stern and a bow tank, each placement is a grid: stern height
+ * down, bow height across, each cell the swamped sheer's clearance; a click
+ * puts the tanks there.
+ */
+function tankPlaceCard(h, L, deg) {
+  const box = el('div', { class: 'tank-place' });
+  const stn = (n) => stationLabel(n);
+  const run = el('button', { class: 'btn tiny', text: 'Find where the tanks should go, and how high' });
+  const out = el('div');
+  box.append(run, out);
+  run.onclick = async () => {
+    run.disabled = true;
+    out.textContent = '';
+    const status = el('p', { class: 'note', text: 'Floating each placement swamped…' });
+    out.append(status);
+    let res;
+    try {
+      res = await placeTanks(S.project, settingsFrom(S.project), {
+        crew: h.crew, hull: h.hull, propulsion: h.propulsion, water: h.water,
+        plyDensity: h.plyDensity, plyThickness: h.plyThickness,
+      }, {
+        pause: () => new Promise((ok) => setTimeout(ok, 0)),
+        onTrial: (n, of, what) => {
+          status.textContent = what === 'full' ? 'Building the best of them in full…'
+            : `Floating each placement swamped… ${n} of ${of}`;
+        },
+      });
+    } catch (err) {
+      status.textContent = `Could not work it out: ${err.message}`;
+      run.disabled = false;
+      return;
+    }
+    run.disabled = false;
+    out.textContent = '';
+    if (!res.ready) { out.append(el('p', { class: 'note warn', text: res.why })); return; }
+    const names = res.tanks.map((t) => t.name.toLowerCase());
+    const where = (t) => t.stations.map((n, k) => `the ${names[k]} at ${stn(n)}, ${L(t.heights[k])} high`).join('; ');
+    const put = (t) => { applyPlacement(S.project, res, t); afterProjectChange(); };
+    const trimTxt = (t) => `${Math.abs(t.trimDeg) < 0.05 ? 'level' : `${Math.abs(t.trimDeg).toFixed(1)}° by the ${t.trimDeg > 0 ? 'bow' : 'stern'}`}`;
+    const about = (t) => (!t.usable ? 'the top would be too near the sheer'
+      : t.sinks ? `sinks: ${Math.round(t.short)} lb short`
+      : `${(t.volume / 1728).toFixed(1)} ft³ of tank; swamped, the sheer ${t.freeboard < 0 ? `${L(-t.freeboard)} under` : `${L(t.freeboard)} clear`}, `
+        + `${trimTxt(t)}${t.ok ? ' - passes' : ''}${t.verified ? '' : ' (quick float)'}`);
+
+    // The verdict first.
+    const best = res.best;
+    if (best) {
+      const line = !res.changed
+        ? (res.ok ? `The tanks are already the smallest that pass: ${where(best)}.`
+          : `Nothing here passes, and the tanks are already at the nearest: ${where(best)}.`)
+        : (res.ok ? `Smallest that pass: ${where(best)}.` : `Nothing passes; the nearest is ${where(best)}.`);
+      out.append(el('p', { class: res.ok ? 'note' : 'note warn', text: line }));
+      if (res.changed) out.append(el('button', { class: 'btn tiny', text: 'Put them there', onclick: () => put(best) }));
+    }
+
+    const grid = res.tanks.length === 2 && res.tanks[0].end !== res.tanks[1].end;
+    for (const [pi, stations] of res.placements.entries()) {
+      const mine = res.trials.filter((t) => t.placement === pi);
+      if (!mine.length) continue;
+      const passing = mine.filter((t) => t.ok);
+      const head = stations.map((n, k) => `${res.tanks[k].name} at ${stn(n)}`).join(', ');
+      out.append(el('h5', { text: `${head}${passing.length ? '' : ' - nothing passes'}` }));
+      if (!grid) {
+        const t = passing.sort((a, b) => a.volume - b.volume)[0] || mine[0];
+        out.append(el('p', { class: 'note', text: `${t.heights.map((x, k) => `${names[k]} ${L(x)}`).join(', ')}: ${about(t)}` }));
+        continue;
+      }
+      // Stern (aft) height down the side, bow across the top.
+      const a = res.tanks[0].end === 'aft' ? 0 : 1, f = 1 - a;
+      const rows = [...new Set(mine.map((t) => t.heights[a]))].sort((x, y) => x - y);
+      const cols = [...new Set(mine.map((t) => t.heights[f]))].sort((x, y) => x - y);
+      const at = (ra, cf) => mine.find((t) => t.heights[a] === ra && t.heights[f] === cf);
+      const table = el('table', { class: 'tank-grid' });
+      // Compact: whole-inch heights, clearances to a tenth.
+      const inch = (v) => `${Math.round(v * 10) / 10}″`;
+      table.append(el('tr', {}, el('th', { class: 'corner', text: `${res.tanks[a].end === 'aft' ? 'stern' : 'bow'} ↓ ${res.tanks[f].end === 'fore' ? 'bow' : 'stern'} →` }),
+        ...cols.map((c) => el('th', { text: inch(c) }))));
+      for (const r of rows) {
+        const tr = el('tr', {}, el('th', { text: inch(r) }));
+        for (const c of cols) {
+          const t = at(r, c);
+          if (!t) { tr.append(el('td')); continue; }
+          const text = !t.usable ? '' : t.sinks ? 'sink'
+            : Math.abs(t.trimDeg) > res.level ? `${Math.round(Math.abs(t.trimDeg))}°` : `${Math.round(t.freeboard * 10) / 10}`;
+          const cls = ['cell', t.ok ? 'pass' : 'fail', t.current ? 'now' : '', t === best ? 'best' : ''].filter(Boolean).join(' ');
+          tr.append(el('td', { class: cls, text, title: `${where(t)}: ${about(t)}. Click to put the tanks here.`,
+                               onclick: () => put(t) }));
+        }
+        table.append(tr);
+      }
+      out.append(el('div', { class: 'tablewrap' }, table));
+    }
+    out.append(el('p', { class: 'note', text: `Heights are of the tank tops above the keel; each cell is the swamped `
+      + `sheer's height out of the water in inches (less than nothing: under water), or its trim where `
+      + `it is more than ${res.level}° off level, or "sink". Green passes: at least ${L(res.margin)} clear and near level. Outlined is `
+      + `what is there now; hover a cell for its tanks, click one to put them there. They go up to an inch under `
+      + `the sheer at each bulkhead. Past the swamped waterline a taller tank holds no more up swamped - `
+      + `the extra is dry storage behind a hatch, and more lift if it capsizes. The bulkheads stay at stations (the moulds `
+      + `are there) and leave the crew their room: the stern one ${L(res.room.aft)} aft of where they sit, for a rower's `
+      + `legs, the bow one ${L(res.room.fore)} forward, none under a thwart. Most cells are a quick float that leaves out `
+      + `the few pounds more a taller bulkhead and top weigh; the smallest passing in each grid is built and floated in full.` }));
+  };
+  return box;
 }
 
 /**
@@ -2900,6 +3012,44 @@ function applyBuildOptions() {
   B.viewer.setOption('heat', $('#sel-build-heat').value);
   B.viewer.setExplode(Number($('#in-explode').value));
   $('#build-heat-key').hidden = !$('#sel-build-heat').value;
+  applyBuildWater();
+}
+
+/**
+ * The water drawn round the finished boat: floated where its weight is, by
+ * the same report as the Float tab (worked out once per model, on its parts).
+ */
+function applyBuildWater() {
+  if (!B.viewer || !B.model) return;
+  const which = $('#sel-build-water').value;
+  const note = $('#build-water-note');
+  if (!which) { B.viewer.setWater(null); note.textContent = ''; return; }
+  if (!B.hydro || B.hydro.model !== B.model) {
+    const h = hydroSettings();
+    let r = null;
+    try {
+      r = hydroReport(S.project, settingsFrom(S.project), { crew: h.crew, hull: h.hull, propulsion: h.propulsion,
+        water: h.water, plyDensity: h.plyDensity, plyThickness: h.plyThickness, model: B.model });
+    } catch (err) { console.error(err); }
+    B.hydro = { model: B.model, r };
+  }
+  const r = B.hydro.r;
+  const L = (v) => formatLength(v, S.project.output.unitMode);
+  const w = r?.ready ? r.waterlines?.[which] : null;
+  B.viewer.setWater(w);
+  if (!r?.ready) { note.textContent = 'The hull needs its lines traced before it can be floated.'; return; }
+  const trim = (t) => (Math.abs(t.trim) < 0.25 ? 'level' : `${L(Math.abs(t.trim))} down by the ${t.trim > 0 ? 'bow' : 'stern'}`);
+  if (which === 'swamped') {
+    const sw = r.swamped;
+    note.textContent = !sw ? '' : sw.sinks ? `Swamped with ${Math.round(r.crew)} lb aboard it sinks - see the Float tab.`
+      : `Full of water with ${Math.round(r.crew)} lb aboard: ${trim(sw)}, the sheer ${sw.freeboard < 0
+        ? `${L(-sw.freeboard)} under` : `${L(sw.freeboard)} clear`} at its lowest.`;
+  } else {
+    const t = which === 'light' ? r.trimLight : r.trimLoaded;
+    note.textContent = !t || t.sinks ? 'It does not float at this weight.'
+      : `${which === 'light' ? 'Hull only' : `With ${Math.round(r.crew)} lb aboard`}: draft ${L(t.draft)}, ${trim(t)}, `
+        + `the sheer ${L(t.freeboard)} out of the water at its lowest. Shown once the hull is turned over.`;
+  }
 }
 
 function showBuildTime(t, step) {
@@ -2932,7 +3082,7 @@ $('#btn-build-next').addEventListener('click', () => {
   B.viewer.setTime(Math.floor(B.viewer.getTime() + 1e-6) + 1);
 });
 for (const id of ['#chk-build-moulds', '#chk-build-labels', '#chk-build-joins', '#chk-build-curves',
-                  '#chk-build-oneside', '#sel-build-heat']) {
+                  '#chk-build-oneside', '#sel-build-heat', '#sel-build-water']) {
   $(id).addEventListener('change', applyBuildOptions);
 }
 $('#in-explode').addEventListener('input', (e) => B.viewer?.setExplode(Number(e.target.value)));

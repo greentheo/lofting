@@ -456,6 +456,32 @@ along the boat close.
 
   Each says what it would take: how much more air, or which end needs a
   bigger tank.
+- **Where the tanks should go, and how high.** The button under the swamped
+  check floats every placement of the bulkheads that leaves the crew their
+  room:
+  - the stern bulkhead at least 30″ aft of the seat, for a rower's legs;
+  - the bow bulkhead at least 12″ forward of it;
+  - none under a thwart.
+
+  Each placement is tried at every tank height from seat height to an inch
+  under the sheer and shown as a grid: stern height down, bow height across,
+  each cell the swamped sheer's height out of the water (or its trim, or
+  "sink"). Green passes: 3″ clear within 3° of level. Click a cell to put the
+  tanks there.
+
+  A tank need not stop at seat height. Taller ones hold the boat up better
+  swamped, until the top is above the swamped waterline. Past that the extra
+  height holds nothing more up swamped, but it is dry storage behind a hatch,
+  and lift if the boat capsizes.
+
+  The grid is a quick float: the tanks re-planned, with their bulkheads and
+  tops reweighed from their size, and the rest of the boat as built. Near the
+  line between passing and not, and for the pick, each cell is built in full
+  and floated the same way as the rest of the Float tab. The stations don't
+  move: the moulds are cut at them.
+- **The waterline in the Build view.** The Water menu draws the water plane on
+  the finished boat: the hull alone, with the crew aboard, or swamped. It is
+  trimmed as floated, with a note of draft, trim and the sheer's clearance.
 - **Capacity** is the US Coast Guard capacity-plate rule: 3/10 of (maximum
   displacement − boat weight) for oars or a motor of 2 hp or less (33 CFR
   183.37), 1/5 for outboards (183.35). It is quoted as that rule; it certifies
@@ -466,7 +492,8 @@ Checked against a box barge, where every answer has a closed form:
 - the trim slope 12·T·e/L²;
 - GM = KB + BM − KG;
 - the wall-sided GZ formula;
-- the swamped waterline on a tank.
+- the swamped waterline on a tank;
+- the waterline contour, which lies on the floated plane.
 
 Each tank's volume is also checked two ways: from slices of the hull's
 breadths, and from the sections' polygon areas.
@@ -554,9 +581,12 @@ the stem, where the bow is finer. Each tank's top is flat, at seat height
 - **Foam instead of air** floats the same and cannot leak, but weighs about
   2 lb a cubic foot.
 
-The Float tab checks the tanks swamped and capsized. On the Pooduck the bow
-tank's bulkhead has to come back to STN 3. At 3½, the boat swamps down by the
-bow with the bow under.
+The Float tab checks the tanks swamped and capsized, and can find the
+stations for the bulkheads itself. On the Pooduck the bow tank's bulkhead has
+to come back to STN 3. At 3½, the boat swamps down by the bow with the bow
+under. The search agrees: STN 1 and STN 3 at seat height are the smallest
+that pass with 200 lb aboard. With 500 lb aboard, the bow tank has to go up
+to 13″.
 
 ### Floors and floorboards
 

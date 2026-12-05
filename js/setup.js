@@ -139,7 +139,7 @@ export function stemPostText(post, unitFmt) {
 export function stationLabel(station) {
   // The ends of the hull are not numbered stations, and calling one "STN
   // TRANSOM" reads like a mistake. They keep their own names.
-  return /^\d+$/.test(String(station)) ? `STN ${station}` : String(station).toUpperCase();
+  return /^\d+(\.\d+|[½¼¾⅛⅜⅝⅞])?$/.test(String(station)) ? `STN ${station}` : String(station).toUpperCase();
 }
 
 export function moldSetupNotes(row, unitFmt) {

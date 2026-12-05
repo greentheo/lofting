@@ -240,6 +240,34 @@ function sheerY(sections, x) {
   return Math.max(...tops.map((q) => q.y));
 }
 
+/**
+ * Where a water plane z = T + slope (x - xref) meets the outside of the hull:
+ * the port side's waterline, aft to forward. Each section gives its outermost
+ * crossing; where the water is over the sheer, the sheer itself.
+ */
+export function waterlineContour(sections, T, slope = 0, xref = 0) {
+  const out = [];
+  for (const s of sections) {
+    const pts = s.points;
+    const xAt = (p) => (Number.isFinite(p.x) ? p.x : s.x);
+    // The plane's height at this section (an end section rakes: its own x per point).
+    let best = null;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const p = pts[i], q = pts[i + 1];
+      const hp = p.z - (T + slope * (xAt(p) - xref)), hq = q.z - (T + slope * (xAt(q) - xref));
+      if (hp * hq > 0 || hp === hq) continue;
+      const t = hp / (hp - hq);
+      const c = { x: xAt(p) + t * (xAt(q) - xAt(p)), y: Math.abs(p.y + t * (q.y - p.y)), z: p.z + t * (q.z - p.z) };
+      if (!best || c.y > best.y) best = c;
+    }
+    const top = pts[pts.length - 1];
+    if (!best && top.z < T + slope * (xAt(top) - xref)) best = { x: xAt(top), y: Math.abs(top.y), z: top.z };
+    if (best) out.push(best);
+  }
+  return out.sort((a, b) => a.x - b.x)
+    .filter((q, i, a) => !i || Math.hypot(q.x - a[i - 1].x, q.y - a[i - 1].y) > 1e-6);
+}
+
 /** A seated person's centre of gravity above the seat: a rule of thumb. */
 export const SEATED_CG = 10;
 /** The swamped boat's sheer should stay this far out of the water to bail it (DESIGN-SPEC 4.4). */
@@ -333,6 +361,9 @@ export function hydroReport(project, settings = {}, opts = {}) {
     need = Math.max(0, (hull + crew) - (V / 1728) * WATER[water]);
   }
   const cap = capsized(tanks, wood, hull, { water, gear: opts.gear || 0 });
+  const plane = (f) => (f && Number.isFinite(f.T)
+    ? { T: f.T, slope: f.slope || 0, xref: f.xref ?? all.x, contour: waterlineContour(sections, f.T, f.slope || 0, f.xref ?? all.x) }
+    : null);
 
   return {
     ready: true, sections, water, keel, sheer, depth, weight, hull, crew,
@@ -342,6 +373,11 @@ export function hydroReport(project, settings = {}, opts = {}) {
                                foam: t.foam, lift: (t.volume / 1728) * WATER[water] })),
     swamped: sw ? { ...sw, margin: BAIL_MARGIN, need, needFt3: need / WATER[water] } : null,
     capsized: cap, scaleW,
+    // The water planes, for the Build view.
+    waterlines: {
+      light: plane(trimLight), loaded: plane(trimLoaded),
+      swamped: sw && !sw.sinks ? { ...plane(sw), inside: true } : null,
+    },
     capacity: { pounds: capacity, fraction, rule: outboard ? '33 CFR 183.35' : '33 CFR 183.37',
                 at: atCapacity },
   };

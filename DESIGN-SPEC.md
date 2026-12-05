@@ -305,10 +305,29 @@ existing nest unchanged.
   trim. Checked against a sheer at least 3″ clear, and it says which end is
   short.
 - **Capsized**: air plus wood against the whole boat.
+- **Waterline in the Build view**: the light, loaded or swamped water plane
+  drawn on the finished boat, trimmed as floated, with a note of draft, trim
+  and the sheer's clearance.
+- **Tank placement and height from the float**: the stations stay where the
+  designer put them (the moulds are cut there). What the float moves is which
+  station each tank bulkhead stands at, and how high each tank goes: from seat
+  height to 1″ under the sheer, in 1″ steps.
+  - **Crew room**: the stern bulkhead 30″ aft of the seat, for a rower's
+    legs; the bow bulkhead 12″ forward of it; none under a thwart.
+  - **Quick float**: tanks re-planned, with their bulkheads and tops
+    reweighed from their slices, swapped for the present tanks' wood.
+    Without that swap the answer depended on where the tanks started: with
+    frames in, a bulkhead station's mould is solid up to the tank top.
+  - **Full float**: cells within 2½ (inches short plus degrees off) of
+    passing, smallest first up to the first that passes in full, are built
+    in full.
+  - **Grid**: shown per placement; a click puts the tanks there. Tops above
+    the swamped waterline add storage and capsized lift, not swamped lift.
+  - **Later**: bulkheads between stations, where no mould stays in. A cabin
+    is a bigger idea, not yet.
 - All of it is tested against a box barge's closed forms.
 
-**Still to do:** the waterline drawn in the Build view, and a Float page in
-the PDF. Spars and gear will carry weight once the rig is in.
+**Still to do:** a Float page in the PDF. Spars and gear will carry weight once the rig is in.
 
 ## 8. New hulls (later)
 

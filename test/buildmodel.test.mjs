@@ -1212,3 +1212,91 @@ test('tanks: with one floor between the bulkheads, the floorboards rest on it an
     assert.deepEqual(bad.map((f) => f.title), []);
   }
 });
+
+import { waterlineContour } from '../js/hydro.js';
+import { placeTanks, applyPlacement, AFT_ROOM, FORE_ROOM } from '../js/tankplace.js';
+
+test('waterline: on a box the contour is the side, and the report carries one per case', () => {
+  const sections = [];
+  for (let x = 0; x <= 120; x += 10) sections.push({ x, end: null, points: [{ x, y: 0, z: 0 }, { x, y: 24, z: 0 }, { x, y: 24, z: 20 }] });
+  const c = waterlineContour(sections, 6, 0, 60);
+  assert.equal(c.length, 13);
+  for (const q of c) { close(q.y, 24, 1e-9, 'side'); close(q.z, 6, 1e-9, 'level'); }
+  // Trimmed by the bow: the plane rises aft and falls forward.
+  const t = waterlineContour(sections, 6, -0.05, 60);
+  close(t[0].z, 9, 1e-9, 'aft'); close(t[t.length - 1].z, 3, 1e-9, 'fore');
+  // Over the sheer at one end: that section's top is where the water reaches.
+  assert.equal(waterlineContour(sections, 25, 0, 60).every((q) => q.z === 20), true);
+  const r = hydroReport(tanked(), { ...LAPPED }, { crew: 150 });
+  for (const k of ['light', 'loaded']) {
+    const w = r.waterlines[k];
+    assert.ok(w && w.contour.length >= 3, k);
+    for (const q of w.contour) close(q.z, w.T + w.slope * (q.x - w.xref), 1e-6, `${k} on its plane`);
+  }
+});
+
+test('tank placement: every trial leaves the crew their room, and the pick is the smallest that passes', async () => {
+  const p = tanked();
+  const S = { ...LAPPED };
+  const res = await placeTanks(p, S, { crew: 150 });
+  assert.ok(res.ready, res.why);
+  assert.ok(res.trials.length >= 1);
+  const x = (n) => p.stations.find((s) => String(s.name) === String(n)).x * (p.output.scale || 1);
+  for (const t of res.trials) {
+    t.stations.forEach((n, k) => {
+      if (res.tanks[k].end === 'fore') assert.ok(x(n) >= res.seat + FORE_ROOM - 1e-9, `bow at ${n}`);
+      else assert.ok(x(n) <= res.seat - AFT_ROOM + 1e-9, `stern at ${n}`);
+    });
+  }
+  assert.equal(res.trials.filter((t) => t.current).length <= 1, true);
+  if (res.ok) {
+    for (const t of res.trials.filter((q) => q.ok)) assert.ok(t.volume >= res.best.volume * 0.99);
+  }
+  // Applied, a fresh report floats it where the trial said.
+  applyPlacement(p, res);
+  const r = hydroReport(p, S, { crew: 150 });
+  assert.deepEqual(r.tanks.map((t) => String(t.station)), res.best.stations.map(String));
+  if (!res.best.sinks) close(r.swamped.freeboard, res.best.freeboard, 1e-6, 'same freeboard');
+});
+
+test('tank heights: every height fits under the sheer, and the quick float agrees with the full one', async () => {
+  const p = tanked();
+  const S = { ...LAPPED };
+  const res = await placeTanks(p, S, { crew: 150 });
+  assert.ok(res.ready, res.why);
+  assert.ok(res.trials.some((t) => t.heights.some((x) => x > 9)), 'taller tanks are tried');
+  // A quick-floated trial, built and floated in full: the few pounds of taller
+  // bulkheads and tops move the waterline only a little.
+  const quick = res.trials.filter((t) => t.usable && !t.verified && !t.sinks)
+    .sort((a, b) => b.volume - a.volume)[0];
+  assert.ok(quick, 'a quick-floated trial');
+  const q = trialCopy(p);
+  applyPlacement(q, res, quick);
+  const r = hydroReport(q, S, { crew: 150 });
+  assert.deepEqual(r.tanks.map((t) => t.height), quick.heights);
+  close(r.tanks.reduce((n, t) => n + t.volume, 0), quick.volume, 1e-6, 'tank volume');
+  assert.ok(Math.abs(r.swamped.freeboard - quick.freeboard) < 0.25, `quick ${quick.freeboard} vs full ${r.swamped.freeboard}`);
+  // Every tank put where the search said stays under the sheer: none is dropped.
+  assert.equal(r.tanks.length, res.tanks.length);
+  assert.ok(!buildModel(q, S).sources.outfit.tanks.some((t) => t.top > Math.max(...t.section.points.map((z) => z.z)) - 1 + 1e-6));
+});
+
+test('tank search: the answer does not depend on where the tanks are now (frames in)', async () => {
+  // Found on the Pooduck: with the moulds left in, the bulkhead station's frame
+  // is solid up to the tank top, and the quick float read it from the tanks as
+  // they stood - a 13" bow tank failed from 9" and passed from 14".
+  const S = { ...LAPPED };
+  const p = tanked([{ type: 'frames' }]);
+  const first = await placeTanks(p, S, { crew: 150 });
+  assert.ok(first.ready, first.why);
+  const tall = first.trials.filter((t) => t.usable).sort((a, b) => b.volume - a.volume)[0];
+  applyPlacement(p, first, tall);
+  const again = await placeTanks(p, S, { crew: 150 });
+  assert.deepEqual([again.best.stations, again.best.heights], [first.best.stations, first.best.heights]);
+  // And cell by cell the two quick floats agree.
+  for (const t of first.trials) {
+    const u = again.trials.find((q) => String(q.stations) === String(t.stations) && String(q.heights) === String(t.heights));
+    if (!u || !t.usable || t.sinks || u.sinks || t.freeboard < 0 || Math.abs(t.trimDeg) > 10) continue;
+    assert.ok(Math.abs(u.freeboard - t.freeboard) < 0.5, `${t.stations}@${t.heights}: ${t.freeboard} vs ${u.freeboard}`);
+  }
+});

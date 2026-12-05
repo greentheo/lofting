@@ -310,3 +310,15 @@ tr.total td { font-weight: 600; border-top: 1px solid var(--line); }
 .gz-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
 .gz-tip { font-size: 12px; color: var(--ink); min-height: 1.2em; }
 .gz details { margin-top: 4px; font-size: 12px; }
+.tank-place { margin: 6px 0 10px; }
+.tank-place .tablewrap { margin-top: 6px; }
+table.tank-grid { border-collapse: separate; border-spacing: 1px; font-size: 10.5px; width: auto; }
+table.tank-grid th { font-weight: 500; color: var(--dim); padding: 2px 3px; white-space: nowrap; }
+table.tank-grid th.corner { font-size: 10px; text-align: left; }
+table.tank-grid td.cell { padding: 3px 3px; min-width: 2.4em; text-align: center; cursor: pointer; border-radius: 3px; white-space: nowrap;
+  border: 1px solid transparent; }
+table.tank-grid td.pass { background: color-mix(in srgb, var(--ok) 22%, transparent); }
+table.tank-grid td.fail { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--dim); }
+table.tank-grid td.now { border-color: var(--ink); }
+table.tank-grid td.best { font-weight: 700; }
+table.tank-grid td.cell:hover { border-color: var(--accent); }
