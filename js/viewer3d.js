@@ -581,7 +581,7 @@ export function createViewer(host, cb = {}) {
 
   // ── picking and flying ───────────────────────────────────────────────
   const ray = new THREE.Raycaster();
-  let down = null;
+  let down = null, lastPick = null;
   renderer.domElement.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
   renderer.domElement.addEventListener('pointerup', (e) => {
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
@@ -590,9 +590,16 @@ export function createViewer(host, cb = {}) {
       -((e.clientY - r.top) / r.height) * 2 + 1), camera);
     const meshes = [...parts.values()].filter((p) => p.group.visible && isShown(p.group))
       .flatMap((p) => p.meshes);
-    const hit = ray.intersectObjects(meshes, false)[0];
-    let id = null;
-    for (let o = hit?.object; o; o = o.parent) if (o.userData.partId) { id = o.userData.partId; break; }
+    // The planks are see-through, so what is behind them can be seen and
+    // should be pickable: clicking again in the same place goes one part
+    // deeper (a frame behind a plank, a thwart behind a frame).
+    const owner = (h) => { for (let o = h?.object; o; o = o.parent) if (o.userData.partId) return o.userData.partId; return null; };
+    const ids = [...new Set(ray.intersectObjects(meshes, false).map(owner).filter(Boolean))];
+    const again = lastPick && Math.hypot(e.clientX - lastPick.x, e.clientY - lastPick.y) <= 4;
+    const k = again ? (ids.indexOf(lastPick.id) + 1) % Math.max(1, ids.length) : 0;
+    let id = ids[k] ?? null;
+    lastPick = id ? { x: e.clientX, y: e.clientY, id } : null;
+    const hit = id ? ray.intersectObjects(meshes, false).find((h) => owner(h) === id) : null;
     if (pickFn) {
       if (!hit || !id) return;
       // Back into the boat's own coordinates: the part's group is where the
