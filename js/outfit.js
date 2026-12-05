@@ -37,6 +37,35 @@ export const FEATURES = {
            floor: 'a floor about twice the frame width ties the two sides across the keel',
            thickness: '¾″ ply, for moulds that stay in' },
   },
+  floors: {
+    name: 'Floors',
+    note: 'A timber across the keel at each station, tying the two sides of the bottom together and '
+      + 'carrying the floorboards. Sits on the hog, fitted (joggled) to the planks, level on top, '
+      + 'with a limber hole each side of the hog so bilge water drains. Glued up from the plank ply. '
+      + 'Where a mould stays in as a frame, the frame is the floor there.',
+    defaults: () => ({ height: 3, min: 1.5, thickness: 0.75, limber: 0.75, stations: {} }),
+    fields: [
+      { key: 'height', label: 'Top above the hog, where it is lowest', kind: 'length' },
+      { key: 'min', label: 'Shallowest floor worth having', kind: 'length' },
+      { key: 'thickness', label: 'Thickness (glued up from the plank ply)', kind: 'length' },
+      { key: 'limber', label: 'Limber holes', kind: 'length' },
+    ],
+    why: { height: 'about 3″ keeps the floorboards out of the bilge water in a small boat' },
+  },
+  floorboards: {
+    name: 'Floorboards',
+    note: 'Slats laid fore and aft on the floors, gapped to drain, cleated together underneath into '
+      + 'one panel a side that lifts out for bailing and cleaning.',
+    defaults: () => ({ width: 3.5, thick: 0.75, gap: 0.5, clearance: 1, overhang: 4 }),
+    fields: [
+      { key: 'width', label: 'Slat width', kind: 'length' },
+      { key: 'thick', label: 'Slat thickness', kind: 'length' },
+      { key: 'gap', label: 'Gap between slats', kind: 'length' },
+      { key: 'clearance', label: 'Clear of the planking by', kind: 'length' },
+      { key: 'overhang', label: 'Past the end floors by', kind: 'length' },
+    ],
+    why: { width: 'a 1×4', gap: 'wide enough to drain and dry' },
+  },
   gunwales: {
     name: 'Gunwales: inwale and outwale',
     note: 'A strip along the sheer inside the planking (inwale) and outside it (outwale). '
@@ -89,7 +118,7 @@ export const FEATURES = {
   },
 };
 
-export const FEATURE_ORDER = ['frames', 'gunwales', 'breasthook', 'quarterKnees', 'thwarts'];
+export const FEATURE_ORDER = ['frames', 'floors', 'floorboards', 'gunwales', 'breasthook', 'quarterKnees', 'thwarts'];
 
 /** The feature of a type in a project, with its defaults filled in, or null if off. */
 export function featureParams(project, type) {

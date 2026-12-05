@@ -76,6 +76,7 @@ export function fitCheck(model, opts = {}) {
   checkUncut(model, say);
   checkOutfit(model, say, fmt, tol);
   checkFrames(model, say, fmt, tol);
+  checkFloorboards(model, say, fmt, tol);
 
   const rank = { error: 0, warn: 1, note: 2 };
   return out.sort((a, b) => rank[a.level] - rank[b.level] || b.size - a.size);
@@ -734,6 +735,62 @@ function checkFrames(model, say, fmt, tol) {
         text: `The frame is meant to be ${fmt(ring)} wide inside the planking; at this point the cut-out line `
           + 'comes closer. Saw outside the line here.',
         at: { x: frame.x, y: thin.at.y, z: thin.at.z + (frame.shift || 0) }, parts: [frame.id] });
+    }
+  }
+}
+
+// ─── floorboards on the floors ──────────────────────────────────────────
+//
+// The slats are laid out from the hull query between stations; the floors
+// and frames they rest on are cut from the station sections. Each slat has to
+// sit ON the top of at least two of them, at both its edges: not floating
+// above, not cut into a frame's ring, not hanging past a floor's end.
+function checkFloorboards(model, say, fmt, tol) {
+  const slats = model.parts.filter((p) => p.slat && p.side === 'port');
+  if (!slats.length) return;
+  const supports = model.parts.filter((p) => (p.feature === 'floors' && p.kind === 'board') || p.kind === 'frame');
+  const limit = Math.max(tol, 1 / 16);
+  const topAt = (poly, y) => {
+    let top = null;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      if ((a.y - y) * (b.y - y) <= 0 && Math.abs(b.y - a.y) > 1e-9) {
+        const z = a.z + ((y - a.y) / (b.y - a.y)) * (b.z - a.z);
+        top = top == null ? z : Math.max(top, z);
+      }
+    }
+    return top;
+  };
+  for (const part of slats) {
+    const sl = part.slat;
+    let good = 0, worst = null;
+    for (const sup of supports) {
+      const x = sup.target[0].x;
+      if (x < sl.x0 - 1e-6 || x > sl.x1 + 1e-6) continue;
+      const poly = sup.target;
+      for (const y of [sl.yIn + 0.01, sl.yOut - 0.01]) {
+        const top = topAt(poly, y);
+        const gap = top == null ? Infinity : sl.z - top;
+        if (Math.abs(gap) > limit) {
+          const bad = { sup, y, gap };
+          if (!worst || Math.abs(gap) > Math.abs(worst.gap)) worst = bad;
+        }
+      }
+      if (!worst || worst.sup !== sup) good += 1;
+    }
+    const name = part.name.replace(/ \(port\)/, '');
+    if (worst) {
+      const where = worst.sup.label || worst.sup.name;
+      say({ check: 'floorboards', level: Math.abs(worst.gap) > 0.25 ? 'error' : 'warn', size: Math.min(99, Math.abs(worst.gap)),
+        title: !Number.isFinite(worst.gap) ? `${name} hangs past the end of ${where}`
+          : worst.gap > 0 ? `${name} floats ${fmt(worst.gap)} above ${where}`
+            : `${name} cuts ${fmt(-worst.gap)} into ${where}`,
+        text: 'The floorboards are laid out from the hull between the stations; the floors and frames are cut '
+          + 'at the stations. Here the two disagree: the slat does not sit on the top of what is under it.',
+        at: { x: worst.sup.target[0].x, y: worst.y, z: sl.z }, parts: [part.id, worst.sup.id] });
+    } else if (good < 2) {
+      say({ check: 'floorboards', level: 'warn', size: 0, title: `${name} rests on ${good} floor${good === 1 ? '' : 's'}`,
+        text: 'A slat needs two floors under it at least, or it tips when stood on.', parts: [part.id] });
     }
   }
 }

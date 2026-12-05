@@ -509,6 +509,26 @@ The frames' weight counts in the Float tab. Set the plank thickness: without
 it the moulds are cut to the outside of the planking, and a mould left in
 would be a plank thickness too big. The Build tab says so.
 
+### Floors and floorboards
+
+Switch on **Floors** and there is a floor across the keel at each station
+inside the planking: on the hog, joggled to the laps like a frame, and level on
+top. All the floors share one top height: the depth you set over the hog where
+it is lowest, about 3″. The keel rocker makes them deeper amidships, and near
+the ends, where one would be too shallow, it is left out. Limber holes each side
+of the hog let the bilge drain. They are cut from the plank ply, glued up to
+thickness, and nested on the sheets. Tick stations off to keep a bay clear.
+
+If moulds stay in as frames, a frame is the floor at its station. Its ring has
+to open out at the floorboards' level, so on a flat-bottomed boat the floors
+rise until it does, and a finding says by how much.
+
+**Floorboards** are slats on the floors with drain gaps between them, cleated
+underneath into one panel a side that lifts out. Each slat runs as far as the
+hull allows and stops short of anything it cannot rest on. The outer one is
+ripped narrower if a full-width slat will not fit. The Build tab checks every
+slat against the top of each floor and frame under it.
+
 ### The transom
 
 A raked transom is **foreshortened in every view on the plan** — the body plan
@@ -1089,9 +1109,9 @@ npm run serve
 ## Not there yet
 
 - **The rest of the outfit.** Gunwales, breasthook, quarter knees, thwarts,
-  risers and moulds left in as frames are in (the Outfit tab). Sawn frames at
-  any position, steam-bent ribs, floors, buoyancy, rowing and the rig are not
-  yet; DESIGN-SPEC.md has the order.
+  risers, moulds left in as frames, floors and floorboards are in (the Outfit
+  tab). Sawn frames at any position, steam-bent ribs, buoyancy, rowing and the
+  rig are not yet; DESIGN-SPEC.md has the order.
 - **Laps in 3D.** Every lapstrake plank is developed on the mould line, so in
   the Build view the thick planks pass through each other at a lap rather than
   the upper one riding outside the lower. The cut shapes are right; the picture

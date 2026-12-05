@@ -947,3 +947,84 @@ test('a new project assumes 1/2" planking; a saved project keeps what it says', 
   const m = buildModel(skiff(), { ...OPTS, plankThickness: 0 });
   assert.equal(m.plankShown, 0.5);
 });
+
+// ─── floors and floorboards ──────────────────────────────────────────────
+
+const floored = (extra = [], params = {}) => {
+  const p = skiff();
+  p.features = [...extra, { type: 'floors', params }, { type: 'floorboards' }];
+  return p;
+};
+
+test('floors: one level top, deeper amidships, left out where the keel rises', () => {
+  const m = buildModel(floored(), LAPPED);
+  const fl = m.sources.outfit.floors;
+  assert.ok(fl.floors.length >= 3, `${fl.floors.length} floors`);
+  for (const f of fl.floors) {
+    assert.ok(Math.abs(Math.max(...f.full.map((q) => q.v)) - fl.zTop) < 1e-6, `floor ${f.station} top`);
+    assert.ok(f.depth >= fl.p.min);
+  }
+  assert.ok(Math.max(...fl.floors.map((f) => f.depth)) > Math.min(...fl.floors.map((f) => f.depth)) + 0.5);
+  for (const q of fl.skipped) assert.ok(q.narrow || q.depth < fl.p.min);
+  // A floor switched off at one station is not built there.
+  const off = buildModel(floored([], { stations: { [fl.floors[0].station]: false } }), LAPPED);
+  assert.ok(!off.parts.some((q) => q.id === `outfit-floor-${fl.floors[0].station}`));
+});
+
+test('floors and floorboards fit, and are built after the frames and the thwarts', () => {
+  const m = buildModel(floored(), LAPPED);
+  const bad = fitCheck(m).filter((f) => /outfit-fit|floorboards/.test(f.check));
+  assert.deepEqual(bad.map((f) => f.title), []);
+  assert.ok(m.parts.filter((q) => q.feature === 'floors').every((q) => q.contacts.length >= 2));
+  const ids = m.steps.map((s) => s.id);
+  assert.ok(ids.indexOf('floors') > ids.indexOf('plank-bottom'));
+  assert.equal(ids[ids.length - 1], 'floorboards');
+  const slats = m.parts.filter((q) => q.slat && q.side === 'port');
+  assert.ok(slats.length >= 1);
+  for (const s of slats) assert.ok(s.slat.yIn > 0 && s.slat.x1 > s.slat.x0 + 12);
+  const stock = m.sources.outfit.stock.map((q) => q.name);
+  assert.ok(stock.includes('Floorboard slat 1'));
+  assert.ok(m.sources.outfit.sheet.some((q) => /^outfit-floor-/.test(q.id)));
+});
+
+test('a floor placed off the planking, or a raised floorboard, is caught', () => {
+  const m = buildModel(floored(), LAPPED);
+  const f = m.parts.find((q) => q.feature === 'floors');
+  f.contacts = f.contacts.map((c) => ({ ...c, y: c.y - 0.5, z: c.z + 0.5 }));
+  const s = m.parts.find((q) => q.slat && q.side === 'port');
+  s.slat = { ...s.slat, z: s.slat.z + 0.3 };
+  const found = fitCheck(m);
+  assert.ok(found.some((x) => x.check === 'outfit-fit' && x.parts.includes(f.id)), 'floor off the planks');
+  assert.ok(found.some((x) => x.check === 'floorboards' && /floats/.test(x.title)), 'raised slat');
+});
+
+test('a frame left in is the floor at its station, at the floors\' height', () => {
+  const m = buildModel(floored([{ type: 'frames' }]), LAPPED);
+  const fl = m.sources.outfit.floors;
+  assert.ok(!m.parts.some((q) => /^outfit-floor-/.test(q.id)), 'no separate floors where frames are');
+  for (const f of fl.floors) assert.ok(Math.abs(m.sources.frames.frames.get(String(f.station)).floorTop - fl.zTop) < 1e-6);
+  assert.deepEqual(fitCheck(m).filter((x) => /floorboards|frame/.test(x.check) && x.level !== 'note').map((x) => x.title), []);
+});
+
+test('floors and floorboards weigh something', () => {
+  const bare = hullWeight(skiff(), LAPPED), withFloors = hullWeight(floored(), LAPPED);
+  assert.ok(withFloors.bare > bare.bare + 1, `${bare.bare} → ${withFloors.bare}`);
+});
+
+test('with frames in, the floors rise until each frame\'s ring opens a floorboard wide', () => {
+  // A ring frame is the floor at its station; where the bottom is flat, its
+  // ring stands above a floor level set from the hog alone.
+  const plain = buildModel(floored(), LAPPED).sources.outfit.floors;
+  const m = buildModel(floored([{ type: 'frames' }]), LAPPED);
+  const fl = m.sources.outfit.floors;
+  assert.ok(fl.zTop >= plain.zTop - 1e-9);
+  const need = 0.25 + 3.5;
+  for (const f of plain.floors) {
+    const F = m.sources.frames.frames.get(String(f.station));
+    assert.ok(F.ringAtFloor >= need - 1e-6, `frame ${f.station} opens ${F.ringAtFloor.toFixed(2)}`);
+  }
+  if (fl.zTop > plain.zTop + 1e-6) assert.ok(fl.findings.some((x) => /raised/.test(x.title)));
+  // An outer slat that would not fit full width is ripped down, not dropped.
+  const ripped = m.sources.outfit.stock.filter((q) => /slat/.test(q.name) && q.w < 3.5);
+  for (const q of ripped) assert.ok(q.w >= 1.75 && /ripped/.test(q.note));
+});

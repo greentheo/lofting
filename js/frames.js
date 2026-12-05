@@ -120,7 +120,7 @@ export function joggle(points, planks, t) {
   const steps = [];
   const put = (s, d) => {
     const q = atGirth(points, s);
-    edge.push({ y: q.y + q.n.y * d, z: q.z + q.n.z * d, s, d });
+    edge.push({ y: q.y + q.n.y * d, z: q.z + q.n.z * d, s, d, my: q.y, mz: q.z });
   };
   for (const s of sorted) {
     const jl = s > 0 ? cover(s, -1) : cover(s, 1);
@@ -289,7 +289,10 @@ export function mouldFrames(sections, planking, settings, p, sticks = []) {
     // The ring: inside the deepest joggle by the ring width, so it is never thinner.
     const D = p.ring + jog.maxDepth;
     const ring = offsetInward(pts, D);
-    const F = keelV + (mode === 'below' ? (p.moulds?.[s.station]?.height ?? 9) : p.floor);
+    // A ring's floor: at the floorboards' level when there are floors to
+    // match (the frame IS the floor at its station), else its own depth.
+    const F = mode === 'below' ? keelV + (p.moulds?.[s.station]?.height ?? 9)
+      : Number.isFinite(p.floorTop) && p.floorTop > keelV + 1 ? p.floorTop : keelV + p.floor;
     const Vk = topV - p.knee;
     // From where the ring line rises above the floor and clears the centreline...
     let start = null;
@@ -320,6 +323,8 @@ export function mouldFrames(sections, planking, settings, p, sticks = []) {
     // line, down it, and back along the floor to the keel.
     frame.frame = [...edge, ...cut.slice().reverse(), ...(start.floor ? [] : [{ y: 0, z: start.at.z }]), { y: 0, z: keelV }];
     frame.area = area(frame.frame) - frame.notches.reduce((a, q) => a + area(q.pts), 0);
+    frame.floorTop = F;
+    frame.ringAtFloor = start.floor ? start.at.y : 0;
     frame.note = mode === 'below' ? `solid below ${fmtIn(F - keelV)} above the keel` : `${fmtIn(p.ring)} ring`;
 
     // Too narrow anywhere the notches go?

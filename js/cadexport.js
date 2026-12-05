@@ -13,6 +13,7 @@ import { backboneParts } from './backbone.js';
 import { strongbackTable, moldSetupNotes, stationLabel } from './setup.js';
 import { buildOutfit, featureParams } from './outfit.js';
 import { mouldFrames, mouldFull } from './frames.js';
+import { planFloors, buildFloors } from './floors.js';
 import { formatLength } from './units.js';
 import { namePlacement, notePlacements, markPlacements } from './labels.js';
 
@@ -396,16 +397,26 @@ export function collectParts(project, opts = {}) {
 
   // Moulds left in as frames: cut with joggles at the laps, marked with the
   // lines to cut them out along once the hull is planked.
+  // Floors first: their level is the frames' floor height too.
+  const timbers = backboneParts(project, { scale: settings.scale, thickness: settings.backboneThickness ?? 0.75,
+                                           maxLength: usableStock(settings).length });
+  const floorPlan = planFloors(project, half, planking, settings, timbers);
   const fp = featureParams(project, 'frames');
   let frames = null;
   if (fp) {
     const sticks = outfit.model.filter((q) => q.kind === 'stick' && q.side === 'port'
       && /inwale|riser/.test(q.id));
-    frames = mouldFrames(half, planking, settings, fp, sticks);
+    frames = mouldFrames(half, planking, settings, { ...fp, floorTop: floorPlan?.zTop }, sticks);
     for (const part of parts) {
       const fr = part.kind === 'mold' && frames.frames.get(String(part.station));
       if (fr) leaveIn(part, fr, settings, fp);
     }
+  }
+  if (floorPlan && outfit.hq) {
+    const fl = buildFloors(project, floorPlan, frames, outfit.hq, settings);
+    for (const k of ['sheet', 'stock', 'model', 'findings']) outfit[k].push(...fl[k]);
+    parts.push(...fl.sheet);
+    outfit.floors = floorPlan;
   }
   return { parts, planking, sections, transom, setup, planked, outfit, frames };
 }

@@ -2198,6 +2198,24 @@ function renderOutfit() {
             + 'marked. Solid below a height is a bulkhead under a seat - sealed, the space under the seat '
             + 'becomes a buoyancy tank. Set the plank thickness in the CAD tab: the joggles are that deep.' }));
       }
+      if (type === 'floors') {
+        // A floor at every station inside the planking, unless switched off here.
+        const list = el('div', { class: 'seats' });
+        for (const st of S.project.stations) {
+          const box = el('input', { type: 'checkbox',
+            onchange: (e) => setFeature(type, (f) => {
+              f.params = f.params || {};
+              f.params.stations = { ...(f.params.stations || {}) };
+              if (e.target.checked) delete f.params.stations[st.name];
+              else f.params.stations[st.name] = false;
+            }) });
+          box.checked = params.stations?.[st.name] !== false;
+          list.append(el('label', { class: 'check' }, box, ` ${stationLabel(st.name)}`));
+        }
+        card.append(el('h5', { text: 'A floor at' }), list,
+          el('p', { class: 'note', text: 'Where the keel rises towards the ends a level floor gets too shallow and '
+            + 'is left out (the findings say where). Turn one off to keep a bay clear, say for a centreboard case.' }));
+      }
       if (type === 'thwarts') {
         const seats = params.seats || [];
         const list = el('div', { class: 'seats' });

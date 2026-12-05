@@ -319,10 +319,12 @@ export function buildModel(project, opts = {}) {
   push('structure', 'Outer keel / skeg', ids((p) => p.kind === 'backbone' && p.structure));
   push('turn', frames ? 'Turned over, the moulds staying in' : 'Off the moulds and turned over', [], { always: true, turn: true });
   push('frames', 'Moulds cut out to the marked lines: frames', ids((p) => p.kind === 'frame'));
+  push('floors', 'Floors across the keel, level on top', ids((p) => p.outfit && p.step === 'floors'));
   push('knees', 'Breasthook and quarter knees', ids((p) => p.outfit && p.step === 'knees'));
   push('gunwales', 'Inwales and outwales, laminated along the sheer', ids((p) => p.outfit && p.step === 'gunwales'));
   push('risers', 'Risers along each side', ids((p) => p.outfit && p.step === 'risers'));
   push('thwarts', 'Thwarts', ids((p) => p.outfit && p.step === 'thwarts'));
+  push('floorboards', 'Floorboards, one panel a side', ids((p) => p.outfit && p.step === 'floorboards'));
 
   // ── the traced lines, for the overlay ───────────────────────────────
   const curves = Object.entries(half.edges || {}).map(([name, pts]) => ({ name, points: pts }));

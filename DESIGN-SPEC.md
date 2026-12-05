@@ -8,7 +8,8 @@ the build and weight in the Float tab.
 
 Status: **reviewed 2026-12-04; decisions in section 10, folded in below.** Phase 0 (hydrostatics, the Float tab)
 and phase 1 (gunwales, breasthook, quarter knees, thwarts and risers; the Outfit tab and stock list)
-are built, and the first part of phase 2: moulds left in as frames. Everything else is a proposal.
+are built, and phase 2 so far: moulds left in as frames, floors and floorboards. Steam-bent ribs
+are deferred. Everything else is a proposal.
 
 ---
 
@@ -106,8 +107,16 @@ thumb, labelled as such in the app.
   Makes a stock list (count, length along the girth, section) rather than cut
   shapes. Checked: the bend radius against the size, by the rule of thumb for
   steamed oak.
-- **Floors**: across the keel at each frame. Cut shapes from the section,
-  limbers (drain holes) at the keel.
+- **Floors** (**built**): across the keel at each station inside the planking,
+  sitting on the hog, joggled to the laps, all cut level on top so the
+  floorboards lie flat. The level is the set height over the hog where it is
+  lowest; where the keel rises and a floor would be shallower than the minimum
+  it is left out (a finding says where). Limber holes each side of the hog.
+  Glued up from the plank ply and nested with the planks. Where a mould stays
+  in as a ring frame, the frame IS the floor at its station: its floor is set
+  to the same level, and the level is raised until every such ring opens out a
+  floorboard wide (a finding says by how much). Checked: each floor's bearing
+  points against the planks.
 
 ### 4.2 Along the sheer
 
@@ -132,8 +141,12 @@ thumb, labelled as such in the app.
 - **Risers**: the strip along the hull that the thwarts sit on, at a set
   height under the seats. Stock list.
 - **Thwart knees** (hanging knees), if wanted.
-- **Floorboards**: slats over the frames. Cut list from the hull breadth at
-  floor height.
+- **Floorboards** (**built**): slats fore and aft on the floors, gapped to
+  drain, cleated underneath into one lift-out panel a side. Each slat runs as
+  far as the hull allows at that height and stops short of any frame or floor
+  it cannot rest on; it needs two supports at least. The outermost slat is
+  ripped narrower to fill out to the floors' ends. Stock list. Checked: every
+  slat against the top of each floor and frame under it, at both its edges.
 
 ### 4.4 Buoyancy
 
@@ -317,7 +330,7 @@ existing nest unchanged.
 |---|---|---|
 | 0 | Hydrostatics + Float tab | **built** |
 | 1 | `hullquery.js`, feature registry, stock list, Outfit tab; inwale/outwale, breasthook, quarter knees, thwarts, risers | **built**: a Pooduck with gunwales and seats comes out of the PDF, the nest and the build |
-| 2 | Frames: **moulds left in** with joggles and marked cut-out lines first (**built**); then sawn frames, ribs, floors, floorboards | joggles match the laps by check; cut-out lines on every mould (**done** for moulds left in) |
+| 2 | Frames: **moulds left in** with joggles and marked cut-out lines first (**built**); floors and floorboards (**built**); then sawn frames; steam-bent ribs deferred | joggles match the laps by check; cut-out lines on every mould (**done**); floorboards sit on the floors by check (**done**) |
 | 3 | Buoyancy tanks / foam; swamped and capsized cases in Float | swamped with crew: bailable freeboard, near level; capsized: does not sink |
 | 4 | Weights and centres from every feature; trim and GM | the Float tab shows the whole boat, not the bare hull |
 | 5 | Rig (removable gaff, or gaff ketch: step, partner, spars, board trunk, rudder) with CE/CLR balance; rowing (oarlocks, oars) | mast position comes out of the balance rule, its hole lines up, and every spar stows inside the boat |
