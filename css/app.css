@@ -322,3 +322,37 @@ table.tank-grid td.fail { background: color-mix(in srgb, var(--warn) 14%, transp
 table.tank-grid td.now { border-color: var(--ink); }
 table.tank-grid td.best { font-weight: 700; }
 table.tank-grid td.cell:hover { border-color: var(--accent); }
+.fv { margin: 6px 0 8px; }
+.fv-pick { display: flex; gap: 4px; margin: 4px 0; }
+.fv-pick .btn.on { background: var(--accent); color: #001018; }
+.fv-svg { width: 100%; max-width: 480px; display: block; }
+.fv-water { fill: #1f78b4; fill-opacity: .3; }
+.fv-water-in { fill: #1f78b4; fill-opacity: .45; }
+.fv-flood { fill: none; stroke: var(--warn); stroke-width: 1.5; }
+.fv-wl { stroke: #8fdcff; stroke-width: 1; }
+.fv-hull { fill: var(--panel-2); stroke: none; }
+.fv-hull-line { fill: none; stroke: var(--ink); stroke-width: 1.2; stroke-linejoin: round; }
+.fv-tank { fill: var(--warn); fill-opacity: .28; stroke: var(--warn); stroke-width: .8; }
+.fv-tank-label { font: 9px -apple-system, sans-serif; fill: var(--warn); }
+.fv-station { stroke: var(--line); stroke-width: .8; }
+.fv-tick, .fv-dim { font: 9px -apple-system, sans-serif; fill: var(--dim); }
+.fv-label { font: 600 10px -apple-system, sans-serif; fill: var(--ink); }
+.fv-blabel { fill: #8fdcff; }
+.fv-bad { fill: var(--warn); }
+.fv-crew { stroke: var(--dim); stroke-width: 2.4; stroke-linecap: round; opacity: .5; }
+.fv-crew-head { fill: var(--dim); opacity: .5; }
+.fv-force { stroke-width: 1.6; }
+.fv-down { stroke: var(--ink); fill: var(--ink); }
+.fv-up { stroke: #8fdcff; fill: #8fdcff; }
+.fv-arrowhead.fv-down { fill: var(--ink); stroke: none; }
+.fv-arrowhead.fv-up { fill: #8fdcff; stroke: none; }
+.fv-g-ring { fill: var(--bg); stroke: var(--ink); stroke-width: 1; }
+.fv-g-fill { fill: var(--ink); }
+.fv-b { fill: #8fdcff; stroke: var(--bg); stroke-width: 1; }
+.fv-plumb { stroke: var(--ink); stroke-width: .6; stroke-dasharray: 2 3; opacity: .5; }
+.fv-plumb-b { stroke: #8fdcff; }
+.fv-arm { stroke: var(--ok); stroke-width: 1.4; }
+.fv-arm-bad { stroke: var(--warn); }
+.fv-slider { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
+.fv-slider input { flex: 1; }
+.fv-deg { min-width: 2.5em; color: var(--ink); }

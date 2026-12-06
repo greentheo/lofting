@@ -21,6 +21,7 @@ import { fixesFor, trialFix, findingKey, pinWhere } from './fixes.js';
 import { stationLabel } from './setup.js';
 import { hydroReport, SEATED_CG } from './hydro.js';
 import { placeTanks, applyPlacement } from './tankplace.js';
+import { sideView, heelView } from './floatviews.js';
 import { FEATURES, FEATURE_ORDER, featureParams } from './outfit.js';
 import { MOULD_MODES } from './frames.js';
 import { stockList, feet } from './stock.js';
@@ -2396,6 +2397,8 @@ function renderFloat() {
   const trimText = (t) => (!t ? '—' : Math.abs(t.trim) < 0.25 ? 'level'
     : `${L(Math.abs(t.trim))} by the ${t.trim > 0 ? 'bow' : 'stern'}`);
 
+  host.append(sideCard(r, h, L, lb, deg, trimText));
+
   // ── the weight ──
   const w = r.weight;
   host.append(el('h4', { text: 'What it weighs, and where' }));
@@ -2492,11 +2495,19 @@ function renderFloat() {
           : `it heels ${deg(sh.deg)}.`)));
     }
     host.append(list);
-    host.append(gzChart(hv, W, L, deg));
-    host.append(el('p', { class: 'note', text: 'Each point is the hull tipped to that angle, at the trim it floats at, '
-      + 'and sunk until it still displaces its weight. The righting arm is how far outboard of the weight the '
-      + 'buoyancy then pushes up. Past the dashed line the water is coming in, and the curve beyond it is for a '
-      + 'boat that is not open.' }));
+    const heel = heelCard(r, L, lb, deg);
+    host.append(el('p', { class: 'note', text: 'How it works, in two pictures. Heel the boat and two forces act on it: '
+      + 'its weight pulls straight down through G, the centre of gravity of the boat and everyone in it, and the water '
+      + 'pushes straight up through B, the centre of the part of the hull that is under water. Heeled, the low side goes '
+      + 'deeper and the high side comes out, so B slides out toward the low side. Once B is outboard of G the two '
+      + 'forces twist the boat back upright. The sideways gap between them is the righting arm; the weight times '
+      + 'the arm is how hard it pushes back.' }));
+    host.append(heel.box);
+    host.append(gzChart(hv, W, L, deg, heel.show));
+    host.append(el('p', { class: 'note', text: 'The chart is that arm at every angle. It grows as the boat heels, '
+      + 'peaks, then shrinks; where it would cross zero the boat stops pushing back and goes over. The dashed line is '
+      + 'where water starts coming over the low gunwale - for an open boat that is the real limit, and the curve past '
+      + 'it is for a boat that is not open. Hover the chart, or drag the slider, to see the boat at that angle.' }));
   }
 
   // ── swamped and capsized ──
@@ -2549,6 +2560,79 @@ function renderFloat() {
       el('td', { text: `${Math.round(c.perInch)} lb` }), el('td', { text: fromStn0(c.lcb) })));
   }
   host.append(el('h4', { text: 'Displacement against draft' }), el('div', { class: 'tablewrap' }, curve));
+}
+
+/** The boat from the side, floating: hull only, crew aboard, or swamped. */
+function sideCard(r, h, L, lb, deg, trimText) {
+  const box = el('div', { class: 'fv' });
+  const cases = [['light', 'Hull only'], ['loaded', `${Math.round(r.crew)} lb aboard`], ['swamped', 'Swamped']];
+  let which = r.waterlines?.loaded ? 'loaded' : 'light';
+  const scale = S.project.output.scale || 1;
+  const stations = S.project.stations.map((st) => ({ name: stationLabel(st.name).replace(/^STN /, ''), x: st.x * scale }));
+  const pick = el('div', { class: 'fv-pick' });
+  const pic = el('div', { class: 'fv-pic' });
+  const cap = el('p', { class: 'note' });
+  const draw = () => {
+    pick.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === which));
+    pic.textContent = '';
+    pic.append(sideView(r, which, { L, lb, stations }));
+    const t = which === 'light' ? r.trimLight : which === 'loaded' ? r.trimLoaded : r.swamped;
+    if (which === 'swamped') {
+      const sw = r.swamped;
+      cap.textContent = !sw || sw.sinks
+        ? 'Full of water it sinks: the tanks and the wood cannot hold it up.'
+        : `Full of water, crew still aboard: held up by the air in the tanks (shaded) and the wood itself, `
+          + `${Math.abs(sw.trimDeg) < 1 ? 'near level' : `${deg(Math.abs(sw.trimDeg))} down by the ${sw.trim > 0 ? 'bow' : 'stern'}`}, `
+          + `the sheer ${sw.freeboard < 0 ? `${L(-sw.freeboard)} under` : `${L(sw.freeboard)} out of the water`} at its lowest.`;
+    } else if (!t || t.sinks || t.swamped) {
+      cap.textContent = 'In this case the water comes over the sheer.';
+    } else {
+      cap.textContent = `${which === 'light' ? `The hull alone, ${lb(r.hull)}` : `With ${lb(r.crew)} aboard, ${lb(r.all.lb)} in all`}: `
+        + `draft ${L(t.draft)}, ${trimText(t)}, the sheer ${L(t.freeboard)} out of the water at its lowest. `
+        + `The weight pulls down through G and the water pushes up through B, the centre of the part under water. `
+        + `Floating still, B sits right under G; move weight aft or forward and the boat trims until it does again.`;
+    }
+  };
+  for (const [k, name] of cases) {
+    if (k === 'loaded' && !(r.crew > 0)) continue;
+    pick.append(el('button', { class: 'btn tiny', text: name, 'data-k': k, onclick: () => { which = k; draw(); } }));
+  }
+  box.append(el('h4', { text: 'The boat floating, from the side' }), pick, pic, cap);
+  draw();
+  return box;
+}
+
+/** A section from astern, heeled to the angle on the slider (or hovered on the chart). */
+function heelCard(r, L, lb, deg) {
+  const box = el('div', { class: 'fv' });
+  const pic = el('div', { class: 'fv-pic' });
+  const read = el('p', { class: 'note' });
+  const W = r.hull + r.crew;
+  const start = Math.round(r.heel.shifts?.[0]?.deg ?? 20);
+  const slider = el('input', { type: 'range', min: 0, max: 90, step: 1, value: Math.max(5, Math.min(90, start)) });
+  const label = el('span', { class: 'fv-deg' });
+  let shown = null;
+  const show = (d) => {
+    d = Math.round(d);
+    if (d === shown) return;
+    shown = d;
+    slider.value = d;
+    label.textContent = `${d}°`;
+    pic.textContent = '';
+    const v = heelView(r, d, { L });
+    pic.append(v.svg);
+    if (v.gz == null) { read.textContent = ''; return; }
+    read.textContent = d === 0
+      ? 'Upright, B is right under G: no arm, nothing to push back with - and nothing to push back against.'
+      : v.gz >= 0
+        ? `Heeled ${d}°: B is ${L(v.gz)} outboard of G, so the boat pushes back upright with `
+          + `${Math.round((W * v.gz) / 12)} lb·ft (${lb(W)} × ${L(v.gz)}).${v.flooded ? ' But the water is coming in over the gunwale.' : ''}`
+        : `Heeled ${d}°: B has moved back inboard of G, so the forces now push it further over: it capsizes.`;
+  };
+  slider.addEventListener('input', () => show(Number(slider.value)));
+  box.append(pic, el('label', { class: 'fv-slider' }, el('span', { text: 'Heel' }), slider, label), read);
+  show(Number(slider.value));
+  return { box, show };
 }
 
 /**
@@ -2665,7 +2749,7 @@ function tankPlaceCard(h, L, deg) {
  * legend; the downflooding angle marked; a crosshair reading on hover; and
  * the numbers as a table underneath for anyone who wants them.
  */
-function gzChart(hv, W, L, deg) {
+function gzChart(hv, W, L, deg, onPick = null) {
   const NS = 'http://www.w3.org/2000/svg';
   const sv = (tag, attrs = {}) => {
     const n = document.createElementNS(NS, tag);
@@ -2717,6 +2801,7 @@ function gzChart(hv, W, L, deg) {
     dot.setAttribute('cx', X(p.deg)); dot.setAttribute('cy', Y(p.gz)); dot.setAttribute('visibility', 'visible');
     tip.hidden = false;
     tip.textContent = `${deg(p.deg)}: arm ${L(p.gz)}, righting ${Math.round((W * p.gz) / 12)} lb·ft${p.flooded ? ' (water coming in)' : ''}`;
+    onPick?.(Math.max(0, Math.min(90, Math.round(((d - m.l) / (w - m.l - m.r)) * xMax))));
   });
   hit.addEventListener('mouseleave', () => { cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); tip.hidden = true; });
   svg.append(hit);

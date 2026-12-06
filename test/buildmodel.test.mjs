@@ -1318,3 +1318,27 @@ test('a half station gets its own mould and its own files, not station 3\'s', as
   assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []);
   assert.ok(names.some((n) => /station-3-half\.dxf$/.test(n)));
 });
+
+import { profileOutline } from '../js/floatviews.js';
+
+test('Float pictures: the side outline spans the boat, and the heeled B gives the chart\'s righting arm', () => {
+  const r = hydroReport(tanked(), { ...LAPPED }, { crew: 150 });
+  const o = profileOutline(r.sections);
+  const xs = r.sections.flatMap((s) => s.points.map((p) => (Number.isFinite(p.x) ? p.x : s.x)));
+  close(Math.min(...o.map((p) => p.x)), Math.min(...xs), 1e-9, 'aft end');
+  close(Math.max(...o.map((p) => p.x)), Math.max(...xs), 1e-9, 'fore end');
+  let A = 0;
+  for (let i = 0; i < o.length; i++) { const p = o[i], q = o[(i + 1) % o.length]; A += p.x * q.z - q.x * p.z; }
+  assert.ok(Math.abs(A) / 2 > 100, 'a real outline');
+  // Heeled to starboard, B moves to starboard (y < 0), and the arm read off it
+  // is the arm the chart plots.
+  for (const d of [10, 20, 35]) {
+    const p = r.heel.at(d), a = (d * Math.PI) / 180;
+    assert.ok(p.B.y < 0, `B to starboard at ${d}°`);
+    close(-p.B.y * Math.cos(a) + (p.B.z - r.all.z) * Math.sin(a), p.gz, 1e-9, `arm at ${d}°`);
+  }
+  const c20 = r.heel.curve.find((q) => q.deg === 20);
+  close(r.heel.at(20).gz, c20.gz, 1e-9, 'same as the curve');
+  // The tanks carry their ends for the side view.
+  for (const t of r.tanks) assert.ok(t.x0 < t.x1 && (t.x === t.x0 || t.x === t.x1));
+});

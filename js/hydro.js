@@ -339,7 +339,9 @@ export function hydroReport(project, settings = {}, opts = {}) {
     const reach = sheerY(sections, crewAt.x);
     // The crew moving over: a foot to one side, and right out to the gunwale.
     const shift = (d) => ({ lb: crew, d, deg: heelUnder(hc, hull + crew, crew, d) });
-    heel = { curve: hc.curve, gm: hc.gm, downflood: hc.downflood,
+    // at(deg): the hull heeled to any angle, for the Float tab's view from astern.
+    heel = { curve: hc.curve, gm: hc.gm, downflood: hc.downflood, at: hc.at,
+             slope: trimLoaded.slope || 0, xref: all.x,
              maxGz: Math.max(...hc.curve.filter((p) => !p.flooded).map((p) => p.gz), 0),
              shifts: crew > 0 ? [{ what: 'a foot to one side', ...shift(12) }, { what: 'out to the gunwale', ...shift(reach) }] : [] };
   }
@@ -370,6 +372,7 @@ export function hydroReport(project, settings = {}, opts = {}) {
     light, loaded, full, curve,
     cg: { ...cg, lb: hull }, crewAt, all, trimLight, trimLoaded, heel,
     tanks: tanks.map((t) => ({ name: t.name, station: t.station, volume: t.volume, top: t.top, height: t.height,
+                               x: t.x, x0: t.x0, x1: t.x1, end: t.end,
                                foam: t.foam, lift: (t.volume / 1728) * WATER[water] })),
     swamped: sw ? { ...sw, margin: BAIL_MARGIN, need, needFt3: need / WATER[water] } : null,
     capsized: cap, scaleW,

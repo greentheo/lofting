@@ -419,6 +419,17 @@ it is only loaded when the Build tab opens.
 
 ### Will it float? (the Float tab)
 
+Two pictures, drawn to scale from the same numbers as the tables:
+- **The boat from the side**, floating with the hull only, with the crew
+  aboard, or swamped. It is trimmed as it floats, so the water is level. The
+  tanks, the crew, the centre of gravity G and the centre of buoyancy B are
+  drawn, with the weight acting down through G and the water pushing up
+  through B. Floating still, B sits under G.
+- **The boat from astern, heeled**, at the angle on a slider or wherever you
+  hover the righting-arm chart. B slides out toward the low side, and the
+  sideways gap between G and B is the righting arm the chart plots. Past the
+  downflooding angle, the low gunwale is marked where the water comes in.
+
 The hull's own sections, at the build scale and on the hull lines, integrated
 below a waterline: each section's immersed area is exact for its polygon, and
 the planking's fairing sections (every ~2% of the length) make the integration

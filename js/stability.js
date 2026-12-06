@@ -208,7 +208,7 @@ export function heelCurve(hull, W, g, float, opts = {}) {
     // Water over the low (starboard) gunwale anywhere along the boat?
     const s = Math.sin(heel), c = Math.cos(heel);
     const flooded = hull.rows.some((r) => -r.sheer.y * s + r.sheer.z * c < T + slope * (r.sheer.x - g.x));
-    return { deg, gz, flooded, T };
+    return { deg, gz, flooded, T, B: { x: B.x, y: B.y, z: B.z } };
   };
   const step = opts.step || 5, max = opts.max || 90;
   const curve = [];
