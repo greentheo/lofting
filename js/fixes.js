@@ -128,6 +128,18 @@ export function fixesFor(finding, project, opts = {}) {
       apply: (p) => { p.output.staggerJoins = true; },
     });
   }
+  if (f.check === 'butts' && !o.scarfJoins) {
+    const t = o.plankThickness > 0 ? o.plankThickness : 0.25;
+    out.push({
+      kind: 'setting', id: 'scarf',
+      label: 'Scarf the joins (8:1) instead of butt blocks',
+      detail: `Each join becomes a glued scarf ${fmt(8 * t * scale)} long, centred on its station: each piece `
+        + 'is cut half that longer, and the pieces are glued into one plank before it is hung. A scarf is as '
+        + 'strong as the plank, so joins that line up stop mattering. It is the "Scarf plank joins" box under '
+        + 'Planking.',
+      apply: (p) => { p.output.scarfJoins = true; },
+    });
+  }
 
   if (f.check === 'twist' && f.data) {
     const at = stationBetween(project, f.data.from, f.data.to, opts.model);
@@ -260,6 +272,45 @@ export function trialFix(project, finding, fix, opts = {}) {
     before, after,
     project: copy,
   };
+}
+
+// ─── every fix that works, found for the builder ──────────────────────────
+
+/**
+ * Work down the findings, trying every setting fix on a copy, and keep each
+ * that clears its finding without bringing a new one - the cheapest, where a
+ * finding has more than one that works. Each is tried on the boat with the
+ * ones before it already made, so they add up. Nothing touches the project:
+ * the result says what to apply, in order, and what each costs.
+ *
+ * @returns {{steps: Array<{finding, fix, r}>, before, after, project}}
+ */
+export function planFixes(project, opts = {}) {
+  const first = checkAll(project, opts);
+  let cur = trialCopy(project), was = first;
+  const steps = [], tried = new Set();
+  const price = (r) => [r.after.sheets - r.before.sheets, r.after.pieces - r.before.pieces, r.after.moulds - r.before.moulds];
+  const cheaper = (a, b) => { const x = price(a), y = price(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
+  for (let round = 0; round < (opts.maxSteps ?? 12); round++) {
+    let took = null;
+    for (const f of was.findings) {
+      const key = findingKey(f);
+      if (f.level === 'note' || tried.has(key)) continue;
+      tried.add(key);
+      let best = null;
+      for (const fix of fixesFor(f, cur, { ...opts, model: was.model })) {
+        if (fix.kind !== 'setting') continue;
+        const r = trialFix(cur, f, fix, { ...opts, before: was });
+        if (r.ok && (!best || cheaper(r, best.r))) best = { finding: f, fix, r };
+      }
+      if (best) { took = best; break; }
+    }
+    if (!took) break;
+    steps.push(took);
+    cur = took.r.project;
+    was = checkAll(cur, opts);
+  }
+  return { steps, before: first, after: was, project: cur };
 }
 
 // ─── the builder's own notes ──────────────────────────────────────────────

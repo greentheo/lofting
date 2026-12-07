@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lofting — plan image to table of offsets</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-03.01.56a54f68">
+<link rel="stylesheet" href="css/app.css?v=2026-12-03.01.423172e9">
 </head>
 <body>
 
@@ -218,6 +218,11 @@
         <p class="note">Where a strake is too long for one sheet it is joined. Ticked, joins in
           neighbouring strakes are moved to different stations so they don't line up in one
           weak band across the hull. The cost is usually one more plank piece to cut.</p>
+        <label class="check"><input type="checkbox" id="in-scarf"> Scarf plank joins (8:1)</label>
+        <p class="note">Instead of a butt block on the frame, each join is a glued scarf eight times the
+          plank's thickness long, centred on its station. Each piece is cut half a scarf longer at
+          its joins (the sheets show it); glue the pieces into one plank before hanging it. A scarf
+          is as strong as the plank, so joins that line up stop mattering.</p>
         <div class="field row">
           <label><span>Sheet length</span><input type="text" id="in-sheetlen" value="8-0-0"></label>
           <label><span>Sheet width</span><input type="text" id="in-sheetwid" value="4-0-0"></label>
@@ -451,6 +456,7 @@
         one to go there. Where a setting would fix it, <b>Try</b> builds the boat again with the change
         and keeps it only if the problem goes and nothing new turns up.</p>
       <div class="build-pinbar">
+        <button class="btn" id="btn-build-autofix" title="Tries every one-click fix on a copy of the boat and lists the ones that clear their finding without bringing a new one. Nothing changes until you apply them.">Find the fixes that work</button>
         <button class="btn" id="btn-build-pin">Pin a note</button>
         <span class="note" id="build-pin-hint">Seen something yourself? Pin it where it is.</span>
       </div>
@@ -475,55 +481,55 @@
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=2026-12-03.01.56a54f68",
-    "./js/archetypes.js": "./js/archetypes.js?v=2026-12-03.01.56a54f68",
-    "./js/assembly.js": "./js/assembly.js?v=2026-12-03.01.56a54f68",
-    "./js/backbone.js": "./js/backbone.js?v=2026-12-03.01.56a54f68",
-    "./js/buildmodel.js": "./js/buildmodel.js?v=2026-12-03.01.56a54f68",
-    "./js/buoyancy.js": "./js/buoyancy.js?v=2026-12-03.01.56a54f68",
-    "./js/cadexport.js": "./js/cadexport.js?v=2026-12-03.01.56a54f68",
-    "./js/deck.js": "./js/deck.js?v=2026-12-03.01.56a54f68",
-    "./js/defaults.js": "./js/defaults.js?v=2026-12-03.01.56a54f68",
-    "./js/derive.js": "./js/derive.js?v=2026-12-03.01.56a54f68",
-    "./js/dxf.js": "./js/dxf.js?v=2026-12-03.01.56a54f68",
-    "./js/fitcheck.js": "./js/fitcheck.js?v=2026-12-03.01.56a54f68",
-    "./js/fixes.js": "./js/fixes.js?v=2026-12-03.01.56a54f68",
-    "./js/floatviews.js": "./js/floatviews.js?v=2026-12-03.01.56a54f68",
-    "./js/floors.js": "./js/floors.js?v=2026-12-03.01.56a54f68",
-    "./js/fold.js": "./js/fold.js?v=2026-12-03.01.56a54f68",
-    "./js/frames.js": "./js/frames.js?v=2026-12-03.01.56a54f68",
-    "./js/geom.js": "./js/geom.js?v=2026-12-03.01.56a54f68",
-    "./js/guide.js": "./js/guide.js?v=2026-12-03.01.56a54f68",
-    "./js/hullquery.js": "./js/hullquery.js?v=2026-12-03.01.56a54f68",
-    "./js/hydro.js": "./js/hydro.js?v=2026-12-03.01.56a54f68",
-    "./js/imaging.js": "./js/imaging.js?v=2026-12-03.01.56a54f68",
-    "./js/labels.js": "./js/labels.js?v=2026-12-03.01.56a54f68",
-    "./js/loftsheet.js": "./js/loftsheet.js?v=2026-12-03.01.56a54f68",
-    "./js/mass.js": "./js/mass.js?v=2026-12-03.01.56a54f68",
-    "./js/model.js": "./js/model.js?v=2026-12-03.01.56a54f68",
-    "./js/nesting.js": "./js/nesting.js?v=2026-12-03.01.56a54f68",
-    "./js/offsets.js": "./js/offsets.js?v=2026-12-03.01.56a54f68",
-    "./js/outfit.js": "./js/outfit.js?v=2026-12-03.01.56a54f68",
-    "./js/packages.js": "./js/packages.js?v=2026-12-03.01.56a54f68",
-    "./js/pdf.js": "./js/pdf.js?v=2026-12-03.01.56a54f68",
-    "./js/planking.js": "./js/planking.js?v=2026-12-03.01.56a54f68",
-    "./js/rig.js": "./js/rig.js?v=2026-12-03.01.56a54f68",
-    "./js/rowing.js": "./js/rowing.js?v=2026-12-03.01.56a54f68",
-    "./js/scalesweep.js": "./js/scalesweep.js?v=2026-12-03.01.56a54f68",
-    "./js/sections.js": "./js/sections.js?v=2026-12-03.01.56a54f68",
-    "./js/setup.js": "./js/setup.js?v=2026-12-03.01.56a54f68",
-    "./js/stability.js": "./js/stability.js?v=2026-12-03.01.56a54f68",
-    "./js/stock.js": "./js/stock.js?v=2026-12-03.01.56a54f68",
-    "./js/tankplace.js": "./js/tankplace.js?v=2026-12-03.01.56a54f68",
-    "./js/transom.js": "./js/transom.js?v=2026-12-03.01.56a54f68",
-    "./js/units.js": "./js/units.js?v=2026-12-03.01.56a54f68",
-    "./js/view.js": "./js/view.js?v=2026-12-03.01.56a54f68",
-    "./js/viewer3d.js": "./js/viewer3d.js?v=2026-12-03.01.56a54f68",
-    "three/addons/OrbitControls.js": "./vendor/OrbitControls.js?v=2026-12-03.01.56a54f68",
-    "three": "./vendor/three.module.js?v=2026-12-03.01.56a54f68"
+    "./js/app.js": "./js/app.js?v=2026-12-03.01.423172e9",
+    "./js/archetypes.js": "./js/archetypes.js?v=2026-12-03.01.423172e9",
+    "./js/assembly.js": "./js/assembly.js?v=2026-12-03.01.423172e9",
+    "./js/backbone.js": "./js/backbone.js?v=2026-12-03.01.423172e9",
+    "./js/buildmodel.js": "./js/buildmodel.js?v=2026-12-03.01.423172e9",
+    "./js/buoyancy.js": "./js/buoyancy.js?v=2026-12-03.01.423172e9",
+    "./js/cadexport.js": "./js/cadexport.js?v=2026-12-03.01.423172e9",
+    "./js/deck.js": "./js/deck.js?v=2026-12-03.01.423172e9",
+    "./js/defaults.js": "./js/defaults.js?v=2026-12-03.01.423172e9",
+    "./js/derive.js": "./js/derive.js?v=2026-12-03.01.423172e9",
+    "./js/dxf.js": "./js/dxf.js?v=2026-12-03.01.423172e9",
+    "./js/fitcheck.js": "./js/fitcheck.js?v=2026-12-03.01.423172e9",
+    "./js/fixes.js": "./js/fixes.js?v=2026-12-03.01.423172e9",
+    "./js/floatviews.js": "./js/floatviews.js?v=2026-12-03.01.423172e9",
+    "./js/floors.js": "./js/floors.js?v=2026-12-03.01.423172e9",
+    "./js/fold.js": "./js/fold.js?v=2026-12-03.01.423172e9",
+    "./js/frames.js": "./js/frames.js?v=2026-12-03.01.423172e9",
+    "./js/geom.js": "./js/geom.js?v=2026-12-03.01.423172e9",
+    "./js/guide.js": "./js/guide.js?v=2026-12-03.01.423172e9",
+    "./js/hullquery.js": "./js/hullquery.js?v=2026-12-03.01.423172e9",
+    "./js/hydro.js": "./js/hydro.js?v=2026-12-03.01.423172e9",
+    "./js/imaging.js": "./js/imaging.js?v=2026-12-03.01.423172e9",
+    "./js/labels.js": "./js/labels.js?v=2026-12-03.01.423172e9",
+    "./js/loftsheet.js": "./js/loftsheet.js?v=2026-12-03.01.423172e9",
+    "./js/mass.js": "./js/mass.js?v=2026-12-03.01.423172e9",
+    "./js/model.js": "./js/model.js?v=2026-12-03.01.423172e9",
+    "./js/nesting.js": "./js/nesting.js?v=2026-12-03.01.423172e9",
+    "./js/offsets.js": "./js/offsets.js?v=2026-12-03.01.423172e9",
+    "./js/outfit.js": "./js/outfit.js?v=2026-12-03.01.423172e9",
+    "./js/packages.js": "./js/packages.js?v=2026-12-03.01.423172e9",
+    "./js/pdf.js": "./js/pdf.js?v=2026-12-03.01.423172e9",
+    "./js/planking.js": "./js/planking.js?v=2026-12-03.01.423172e9",
+    "./js/rig.js": "./js/rig.js?v=2026-12-03.01.423172e9",
+    "./js/rowing.js": "./js/rowing.js?v=2026-12-03.01.423172e9",
+    "./js/scalesweep.js": "./js/scalesweep.js?v=2026-12-03.01.423172e9",
+    "./js/sections.js": "./js/sections.js?v=2026-12-03.01.423172e9",
+    "./js/setup.js": "./js/setup.js?v=2026-12-03.01.423172e9",
+    "./js/stability.js": "./js/stability.js?v=2026-12-03.01.423172e9",
+    "./js/stock.js": "./js/stock.js?v=2026-12-03.01.423172e9",
+    "./js/tankplace.js": "./js/tankplace.js?v=2026-12-03.01.423172e9",
+    "./js/transom.js": "./js/transom.js?v=2026-12-03.01.423172e9",
+    "./js/units.js": "./js/units.js?v=2026-12-03.01.423172e9",
+    "./js/view.js": "./js/view.js?v=2026-12-03.01.423172e9",
+    "./js/viewer3d.js": "./js/viewer3d.js?v=2026-12-03.01.423172e9",
+    "three/addons/OrbitControls.js": "./vendor/OrbitControls.js?v=2026-12-03.01.423172e9",
+    "three": "./vendor/three.module.js?v=2026-12-03.01.423172e9"
   }
 }
 </script>
-<script type="module" src="js/app.js?v=2026-12-03.01.56a54f68"></script>
+<script type="module" src="js/app.js?v=2026-12-03.01.423172e9"></script>
 </body>
 </html>

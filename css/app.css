@@ -289,6 +289,9 @@ input.needs::placeholder { color: var(--warn); opacity: .75; }
 .fixed-banner { border: 1px solid var(--ok); border-radius: var(--radius); padding: 8px; margin-bottom: 8px;
   font-size: 12px; display: flex; gap: 8px; align-items: flex-start; }
 .fixed-banner .grow { flex: 1; }
+.fixed-banner.plan { border-color: var(--accent, #6aa0d8); flex-direction: column; }
+.fixed-banner.plan ol { margin: 6px 0; padding-left: 18px; }
+.fixed-banner.plan li { margin: 3px 0; }
 #build-part { width: 100%; height: 170px; background: var(--panel-2); border-radius: var(--radius); }
 
 /* Outfit tab */

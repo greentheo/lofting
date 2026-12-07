@@ -16,6 +16,7 @@
 
 import { buildSections } from './sections.js';
 import { nestPartsShape, usableStock } from './nesting.js';
+import { SCARF_RATIO } from './stock.js';
 
 const dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const dist2 = (a, b) => Math.hypot(a.u - b.u, a.v - b.v);
@@ -504,14 +505,23 @@ function alignAlongLength(A, B, tip = []) {
   return out;
 }
 
+/** How long a scarfed plank join is, in building inches (8:1 on the plank); 0 when joins are butted. */
+export function scarfLength(opts = {}) {
+  if (!opts.scarfJoins) return 0;
+  return SCARF_RATIO * (opts.plankThickness > 0 ? opts.plankThickness : 0.25) * (opts.scale || 1);
+}
+
 /**
  * Cut a developed panel at station boundaries so each piece fits the stock.
  * Splitting on a station puts the joint on a frame, where a butt block or scarf
  * belongs, instead of somewhere unsupported.
  */
 export function splitPanel(panel, maxLength, stations, opts = {}) {
-  const { avoid = new Set(), real = null, stagger = false } = opts;
+  const { avoid = new Set(), avoidFar = new Set(), real = null, stagger = false, scarf = 0 } = opts;
   const last = panel.count - 1;
+  // A scarfed join is centred on its station, half the scarf on each piece:
+  // a piece may carry a half-scarf at each end, so it fits in that much less.
+  if (scarf > 0) maxLength = Math.max(maxLength * 0.5, maxLength - scarf);
   // A join can only land on a real station - that is where the frame is. The
   // rungs between stations only fair the plank.
   const ok = (i) => i === last || !real || real[i];
@@ -568,9 +578,12 @@ export function splitPanel(panel, maxLength, stations, opts = {}) {
         // Any earlier and it costs a piece - unless staggering was asked for
         // at that price, in which case clearance wins outright.
         if (need(e) !== target && !stagger) break;
-        const clear = avoid.size
-          ? Math.min(...[...avoid].map((a) => Math.abs(ord[a] - ord[e])))
-          : Infinity;
+        // A join in the plank directly below counts in full; one two planks
+        // down a station less, so a join there is the better of two evils
+        // when every station in reach is taken.
+        const clear = Math.min(Infinity,
+          ...[...avoid].map((a) => Math.abs(ord[a] - ord[e])),
+          ...[...avoidFar].map((a) => Math.abs(ord[a] - ord[e]) + 1));
         // Distance from the nearest neighbouring join first, then length: a
         // long piece is worth having, but not at the price of a lined-up seam.
         const score = Math.min(clear, 3) * 1000 + (e - start) - (need(e) !== target ? 500 : 0);
@@ -601,7 +614,52 @@ export function splitPanel(panel, maxLength, stations, opts = {}) {
     if (end >= last) break;
     start = end;                              // joints share a station
   }
+  if (scarf > 0) addScarfs(pieces, panel, scarf);
   return pieces;
+}
+
+/** The point d further along an edge from point i, walking by dir (+1 or -1), and the points passed. */
+function walkEdge(edge, i, dir, d) {
+  const out = [];
+  let left = d, k = i;
+  while (left > 1e-9) {
+    const n = k + dir;
+    if (n < 0 || n >= edge.length) {
+      // Off the end of the strip: carry on straight, along the last bit of edge.
+      const a = edge[k - dir] || edge[k], b = edge[k];
+      const l = Math.hypot(b.u - a.u, b.v - a.v) || 1;
+      out.push({ u: b.u + ((b.u - a.u) / l) * left, v: b.v + ((b.v - a.v) / l) * left });
+      break;
+    }
+    const a = edge[k], b = edge[n];
+    const l = Math.hypot(b.u - a.u, b.v - a.v);
+    if (l >= left) { const t = left / l; out.push({ u: a.u + (b.u - a.u) * t, v: a.v + (b.v - a.v) * t }); break; }
+    out.push({ u: b.u, v: b.v });
+    left -= l; k = n;
+  }
+  return out;
+}
+
+/**
+ * Scarfed joins: each piece runs half the scarf past its station, so the two
+ * glue faces overlap a whole scarf length centred on the frame. Only the cut
+ * outline grows - on the hull the plank is one piece, as it is once glued.
+ */
+function addScarfs(pieces, panel, scarf) {
+  const h = scarf / 2;
+  for (const p of pieces) {
+    const [r0, r1] = p.range;
+    const fore = p.joinAt != null ? { a: walkEdge(panel.edgeA, r1, 1, h), b: walkEdge(panel.edgeB, r1, 1, h) } : null;
+    const aft = r0 > 0 ? { a: walkEdge(panel.edgeA, r0, -1, h), b: walkEdge(panel.edgeB, r0, -1, h) } : null;
+    if (!fore && !aft) continue;
+    const A = [...(aft ? aft.a.slice().reverse() : []), ...p.edgeA, ...(fore ? fore.a : [])];
+    const B = [...(aft ? aft.b.slice().reverse() : []), ...p.edgeB, ...(fore ? fore.b : [])];
+    p.outline = [...A, ...p.tip, ...B.slice().reverse()];
+    const us = p.outline.map((q) => q.u), vs = p.outline.map((q) => q.v);
+    p.length = Math.max(...us) - Math.min(...us);
+    p.width = Math.max(...vs) - Math.min(...vs);
+    p.scarfs = { aft: !!aft, fore: !!fore, length: scarf };
+  }
 }
 
 /**
@@ -700,9 +758,11 @@ export function buildPlanking(preparedSections, opts = {}) {
       : dev.perBay;
     s.developed = dev.count;
     // What the plank below joined at, so this one can join somewhere else.
-    const avoid = new Set(recentJoins.flat());
+    const avoid = new Set(recentJoins[recentJoins.length - 1] || []);
+    const avoidFar = new Set(recentJoins.length > 1 ? recentJoins[0] : []);
     const pieces = splitPanel(dev, usableStock(opts).length, stations,
-      { avoid, real, stagger: !!opts.staggerJoins });
+      { avoid, avoidFar, real, // Scarfed, lined-up joins do no harm: no piece is spent keeping them apart.
+      stagger: !!opts.staggerJoins && !scarfLength(opts), scarf: scarfLength(opts) });
     recentJoins.push(pieces.map((q) => q.joinAt).filter((q) => q != null));
     if (recentJoins.length > 2) recentJoins.shift();   // two planks down is clear enough
     pieces.forEach((p, i) => panels.push({
@@ -731,7 +791,7 @@ export function buildPlanking(preparedSections, opts = {}) {
     const b = joins.filter((q) => q.strake === strakes[i].name).map((q) => q.at);
     for (const at of a) if (b.includes(at)) lined.push({ pair: [strakes[i - 1].name, strakes[i].name], at });
   }
-  if (lined.length) {
+  if (lined.length && !scarfLength(opts)) {
     const where = [...new Set(lined.map((q) => q.at))].join(', ');
     warnings.push(`Butt joints line up between neighbouring planks at station ${where} `
       + `(${[...new Set(lined.map((q) => q.pair.join(' and ')))].join('; ')}). Staggering them `

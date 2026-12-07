@@ -464,3 +464,38 @@ export function endSections(project, opts = {}) {
   }
   return out;
 }
+
+/**
+ * The transom cut to the inside of the planking: where the planks lap over its
+ * edge (the usual way on a ply boat), its edge comes in one plank thickness,
+ * square to itself in the transom's own plane, so it does not stand proud.
+ * The top (the sheer) stays where it is.
+ */
+export function transomInsidePlanking(transom, t) {
+  if (!transom || !(t > 0) || !transom.points || transom.points.length < 2) return transom;
+  const P = transom.points;
+  const n = P.length;
+  const bySz = P.slice().sort((a, b) => a.s - b.s);
+  const lerp = (s, key) => {
+    if (s <= bySz[0].s) return bySz[0][key];
+    for (let i = 0; i + 1 < bySz.length; i++) {
+      const a = bySz[i], b = bySz[i + 1];
+      if (s <= b.s) return a[key] + (b.s - a.s > 1e-9 ? (s - a.s) / (b.s - a.s) : 0) * (b[key] - a[key]);
+    }
+    return bySz[bySz.length - 1][key];
+  };
+  const moved = P.map((p, i) => {
+    if (i === n - 1) return { ...p, y: Math.max(0, p.y - t) };              // the top corner: in, not down
+    const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)];
+    let ty = b.y - a.y, ts = b.s - a.s;
+    const L = Math.hypot(ty, ts) || 1; ty /= L; ts /= L;
+    let ny = -ts, ns = ty;                                                // inward: toward the centreline, up the face
+    if (ny > 1e-9 || (Math.abs(ny) <= 1e-9 && ns < 0)) { ny = -ny; ns = -ns; }
+    const y = p.y < 1e-6 ? 0 : Math.max(0, p.y + ny * t);
+    const s = p.s + ns * t;
+    return { ...p, y, s, z: lerp(s, 'z'), x: lerp(s, 'x') };
+  });
+  const right = moved.map((p) => ({ u: p.y, v: p.s }));
+  const left = moved.slice().reverse().map((p) => ({ u: -p.y, v: p.s }));
+  return { ...transom, points: moved, outline: [...left, ...right], width: Math.max(...moved.map((p) => p.y)) * 2, inside: t };
+}

@@ -145,7 +145,18 @@ export async function placeTanks(project, settings, hydro = {}, opts = {}) {
 
   // ── the quick float: tanks re-planned, the rest of the boat as built ──
   const H = prepareHull(base.sections);
-  const wood = base.weight.mass.items.filter((q) => q.material !== 'foam').map((q) => ({ volume: q.volume, x: q.x, z: q.z }));
+  // The boat with its tanks taken out, weighed as built: each trial adds only
+  // its own estimated plates to it, so no estimate of the present tanks enters
+  // and the answer cannot depend on where they are now.
+  const bare = (() => {
+    const c = trialCopy(project);
+    const f = c.features.find((q) => q.type === 'buoyancy');
+    f.params = { ...f.params, tanks: (f.params?.tanks || []).map((t) => ({ ...t, on: false })) };
+    const r = hydroReport(c, settings, hydro);
+    return r.ready && r.weight?.mass?.items ? r : null;
+  })();
+  const shell = bare || base;
+  const wood = shell.weight.mass.items.filter((q) => q.material !== 'foam').map((q) => ({ volume: q.volume, x: q.x, z: q.z }));
   // A tank's own wood, from its slices: the bulkhead is the section below the
   // top at its station (where a mould stays in, the frame is solid that far);
   // the top is the hull's breadth at that height along the tank. Swapping the
@@ -161,10 +172,32 @@ export async function placeTanks(project, settings, hydro = {}, opts = {}) {
     const sl = t.slices;
     if (!sl?.length) return [];
     const end = t.end === 'aft' ? sl[sl.length - 1] : sl[0];
+    // Where the mould stays in at the bulkhead station, its ring (along the
+    // planking each side) and floor (across the keel) are already in the boat
+    // and weighed with it: the bulkhead adds only the middle they leave open.
+    // Counting the whole section would make the answer depend on where the
+    // tanks are now, since those are weighed as built.
+    const mode = fr ? (fr.moulds?.[t.station]?.mode || 'ring') : null;
+    const solidTo = mode === 'solid' ? Infinity
+      : mode === 'below' && Number.isFinite(fr.moulds?.[t.station]?.height) ? end.zs[0] + fr.moulds[t.station].height : -Infinity;
+    // The frame's floor is at the floorboards' level where there are floors (frames.js does the same).
+    const fz = model.sources.outfit.floors?.zTop;
+    const floorTop = Number.isFinite(fz) && fz > end.zs[0] + 1 ? fz : end.zs[0] + (fr?.floor ?? 0);
     let A = 0, Az = 0;
     for (let k = 1; k < end.cum.length; k++) {
-      const a = end.cum[k] - end.cum[k - 1];
-      A += a; Az += a * (end.zs[k] + end.zs[k - 1]) / 2;
+      let a = end.cum[k] - end.cum[k - 1];
+      const zm = (end.zs[k] + end.zs[k - 1]) / 2, dz = end.zs[k] - end.zs[k - 1];
+      if (fr) {
+        if (zm <= solidTo || zm <= floorTop) a = 0;
+        else {
+          // the strip's breadth either side, and the ring's share of it
+          const w0 = k > 1 ? (end.cum[k - 1] - end.cum[k - 2]) / (end.zs[k - 1] - end.zs[k - 2]) : a / dz;
+          const w1 = a / dz;
+          const ds = Math.hypot(dz, (w1 - w0) / 2);
+          a = Math.max(0, a - 2 * (fr.ring ?? 2) * ds);
+        }
+      }
+      A += a; Az += a * zm;
     }
     let T = 0, Tx = 0;
     for (const q of sl) {
@@ -179,9 +212,10 @@ export async function placeTanks(project, settings, hydro = {}, opts = {}) {
   };
   const lbPerIn3 = (hydro.plyDensity ?? DENSITY.ply) / 1728 * (1 + (base.weight.mass.allowance ?? 0.15));
   const weighs = !(hydro.hull > 0);               // a weight typed in stays as typed
-  const W0 = base.hull + base.crew;
-  const g0 = base.all;
-  const nowPlates = (model.sources.outfit.tanks || []).flatMap(plates);
+  const W0 = shell.hull + shell.crew;
+  const g0 = shell.all;
+  // Only if the bare boat would not float: swap the present tanks' estimated wood out.
+  const nowPlates = bare ? [] : (model.sources.outfit.tanks || []).flatMap(plates);
   const withPlates = (tanks) => {
     const items = [...tanks.flatMap(plates), ...nowPlates.map((q) => ({ ...q, volume: -q.volume }))];
     const dW = weighs ? items.reduce((n, q) => n + q.volume * lbPerIn3, 0) : 0;

@@ -393,12 +393,20 @@ kept, with an **Undo**. If not, it says what happened: still there, or smaller b
 still there, or what it would bring in its place. It also says what the change
 costs in sheets, plank pieces and moulds. You can still apply it anyway.
 
+**Find the fixes that work** does that for every finding at once. It works down
+the list on a copy of the boat, tries every fix each finding has, and keeps the
+one that clears it without bringing a new one, the cheapest in sheets, then
+pieces, then moulds. Each is tried with the ones before it already made, so they
+add up. It lists them with what each costs and what would still need a hand
+(a line to re-trace, a part to plane). Nothing changes until you click **Apply
+them all**, and one **Undo** takes the lot back.
+
 | finding | fix tried |
 |---|---|
 | planks stop off the centreline at the stem | move the half-breadth datum by the offset (from where every plan line stops, or from the gap itself) |
 | a mould past a raked transom or stem | leave that mould out (it is switched off in Parts, so not cut and not stood up) |
 | a lap wider than the plank under it | narrow the lap to ¾ of that plank's width |
-| butt joins lined up | stagger them even where that costs a piece |
+| butt joins lined up | stagger them even where that costs a piece; or scarf them (8:1) |
 | a plank twisting in a bay | add a station halfway across it (one more mould) |
 | a section bulging past the plank | one more strake in that region |
 
@@ -760,6 +768,13 @@ rather than against height. It appears as a part called **Transom (expanded)**
 with a note saying how much taller than the drawing it really is — on a 20° rake
 about 6%, an inch and a half on a two-foot transom.
 
+**Cut inside the planking.** The lines are to the outside of the hull, and the
+planks are developed on its inside, a plank's thickness in. So the transom is cut
+a plank thickness smaller all round its edge, the top excepted. The planks lap
+over its edge, the usual way on a ply boat, and it no longer stands proud of them
+for you to plane down. If your planks butt onto its face instead, the
+`transomButt` build setting cuts it to the outside of the hull, as before.
+
 **No transom line means no transom.** That is what a double-ender looks like,
 and it needs no setting to say so — the absence is the answer. Tracing one in
 the plan view *only* is the one combination that gives nothing, and the Guide
@@ -899,6 +914,20 @@ that — the sample Pooduck is 155″ on 92″ of usable stock, and station 2 is
 only candidate. That gets reported rather than shipped quietly, with the remedy
 that actually solves it: **scarf the joins** (8:1, as strong as the plank, so
 lining up stops mattering), or accept the extra piece and cut them by hand.
+
+**Stagger plank joins** (Planking) accepts the extra piece. A join in the plank
+directly below counts in full; one two planks down counts a station less. So when
+every station in reach is taken, the join goes opposite the farther one, not in
+line with its neighbour. Before, the two counted the same. On the Pooduck the
+sheer's join stayed in line with the 1st lap's at station 2, even with the box
+ticked.
+
+**Scarf plank joins (8:1)** makes every join a glued scarf eight times the plank
+thickness long, centred on its station. Each piece is cut half a scarf longer at
+each join; the sheets and the DXF show it. The pieces are glued into one plank
+before it is hung. Lined-up scarfs are no hinge, so the finding goes, and no
+piece is spent staggering them. In 3D the plank is shown as the one piece it
+becomes.
 
 ### Naming the planks
 

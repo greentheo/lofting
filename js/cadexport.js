@@ -8,7 +8,7 @@ import { buildSections, offsetSection, mirrorSection, centrelineProfile } from '
 import { dxfDocument, polyline, line, text } from './dxf.js';
 import { buildPlanking } from './planking.js';
 import { usableStock } from './nesting.js';
-import { expandTransom, endSections } from './transom.js';
+import { expandTransom, endSections, transomInsidePlanking } from './transom.js';
 import { backboneParts } from './backbone.js';
 import { strongbackTable, moldSetupNotes, stationLabel } from './setup.js';
 import { buildOutfit, featureParams } from './outfit.js';
@@ -335,7 +335,9 @@ export function collectParts(project, opts = {}) {
 
   // The expanded transom: a genuine part, and one that cannot be taken off the
   // drawing directly, because a raked transom is foreshortened in every view.
-  const transom = expandTransom(project, { scale: settings.scale });
+  // Cut inside the planking, which laps over its edge, unless told the planks butt onto its face.
+  const transom = settings.transomButt ? expandTransom(project, { scale: settings.scale })
+    : transomInsidePlanking(expandTransom(project, { scale: settings.scale }), settings.plankThickness || 0);
   if (transom && transom.outline.length >= 3) {
     const us = transom.outline.map((q) => q.u), vs = transom.outline.map((q) => q.v);
     parts.push({

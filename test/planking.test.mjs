@@ -153,6 +153,36 @@ test('panels too long for the stock are split on a station', () => {
   assert.equal(pieces.at(-1).toStation, stations.at(-1));
 });
 
+test('a join two planks down weighs less than one directly below', () => {
+  // A straight strip, a rung every 10": from the start only rungs 2 and 3 are in reach.
+  const edge = (v) => Array.from({ length: 11 }, (_, i) => ({ u: i * 10, v }));
+  const panel = { count: 11, edgeA: edge(0), edgeB: edge(6), tip: [] };
+  const names = Array.from({ length: 11 }, (_, i) => String(i));
+  // The plank below joins at 3, the one under that at 2: 2 is the lesser evil.
+  const pcs = splitPanel(panel, 35, names, { avoid: new Set([3]), avoidFar: new Set([2]) });
+  assert.equal(pcs[0].joinAt, 2);
+  // Counted the same, both read as taken and the longer piece won: 3, lined up with the plank below.
+  const same = splitPanel(panel, 35, names, { avoid: new Set([3, 2]) });
+  assert.equal(same[0].joinAt, 3);
+});
+
+test('scarfed joins: each piece runs half a scarf past its join, and fits the stock with it', () => {
+  const edge = (v) => Array.from({ length: 11 }, (_, i) => ({ u: i * 10, v }));
+  const panel = { count: 11, edgeA: edge(0), edgeB: edge(6), tip: [] };
+  const names = Array.from({ length: 11 }, (_, i) => String(i));
+  const pcs = splitPanel(panel, 40, names, { scarf: 4 });
+  assert.ok(pcs.length > 1);
+  for (const [i, p] of pcs.entries()) {
+    const ends = (i > 0 ? 1 : 0) + (i < pcs.length - 1 ? 1 : 0);
+    const bare = p.edgeA.at(-1).u - p.edgeA[0].u;
+    near(p.length, bare + ends * 2, 1e-9, `piece ${i}`);
+    assert.ok(p.length <= 40 + 1e-9, `piece ${i} is ${p.length}`);
+  }
+  // Neighbours overlap a whole scarf, centred on the station.
+  const a = pcs[0], b = pcs[1];
+  near(Math.max(...a.outline.map((q) => q.u)) - Math.min(...b.outline.map((q) => q.u)), 4, 1e-9, 'overlap');
+});
+
 test('nested panels stay on the sheet and never overlap', () => {
   const r = buildPlanking(chineSections(), { bottomStrakes: 2, sideStrakes: 2, sheetLength: 96, sheetWidth: 48 });
   assert.equal(r.oversize.length, 0);

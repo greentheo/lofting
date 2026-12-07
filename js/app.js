@@ -19,7 +19,7 @@ import { sweepScales, frontier, scaleSteps, hullLength } from './scalesweep.js';
 import { downloadBlob } from './dxf.js';
 import { buildModel, settingsFrom } from './buildmodel.js';
 import { fitCheck } from './fitcheck.js';
-import { fixesFor, trialFix, findingKey, pinWhere } from './fixes.js';
+import { fixesFor, trialFix, findingKey, pinWhere, planFixes } from './fixes.js';
 import { stationLabel } from './setup.js';
 import { hydroReport, SEATED_CG } from './hydro.js';
 import { placeTanks, applyPlacement } from './tankplace.js';
@@ -1446,6 +1446,11 @@ $('#in-stagger').addEventListener('change', (e) => {
   S.project.output.staggerJoins = e.target.checked;
   afterProjectChange();
 });
+// Scarfed, each piece grows a half-scarf at its joins and lined-up joins stop mattering.
+$('#in-scarf').addEventListener('change', (e) => {
+  S.project.output.scarfJoins = e.target.checked;
+  afterProjectChange();
+});
 
 lenField('#in-backbone', 'backboneThickness');
 $('#in-setupheight').addEventListener('change', (e) => {
@@ -1698,6 +1703,7 @@ function sweepOptions() {
     lap: o.lap || 0,
     lapEdge: o.lapEdge || 'upper',
     staggerJoins: !!o.staggerJoins,
+    scarfJoins: !!o.scarfJoins,
     sheetLength: o.sheetLength || 96,
     sheetWidth: o.sheetWidth || 48,
     rotations: o.rotations ?? 4,
@@ -3067,6 +3073,7 @@ function refreshAll() {
   $('#in-lap').value = formatLength(S.project.output.lap || 0, 'fie');
   $('#in-lapedge').value = S.project.output.lapEdge || 'upper';
   $('#in-stagger').checked = !!S.project.output.staggerJoins;
+  $('#in-scarf').checked = !!S.project.output.scarfJoins;
   {
     const h = hydroSettings();
     $('#in-hy-crew').value = h.crew;
@@ -3503,9 +3510,74 @@ function afterProjectChange() {
   if (B.open) openBuild({ keepView: true });
 }
 
+// Every fix that works, found at once: the builder sees the list and applies it.
+$('#btn-build-autofix').addEventListener('click', () => {
+  const btn = $('#btn-build-autofix');
+  btn.disabled = true; btn.textContent = 'Trying each fix…';
+  B.trial = null;
+  setTimeout(() => {
+    try {
+      const fmt = (v) => formatLength(v, S.project.output.unitMode);
+      B.plan = { ...planFixes(S.project, { fmt }), snap: fixSnapshot() };
+    } catch (err) {
+      B.plan = { steps: [], error: err.message };
+    }
+    btn.disabled = false; btn.textContent = 'Find the fixes that work';
+    renderBuildFindings();
+  }, 30);
+});
+
+function applyPlan() {
+  const plan = B.plan;
+  if (!plan?.steps.length) return;
+  const snap = fixSnapshot();
+  for (const st of plan.steps) st.fix.apply(S.project);
+  const cleared = plan.steps.map((st) => st.finding.title);
+  const also = [...new Set(plan.steps.flatMap((st) => st.r.alsoCleared.map((g) => g.title)))]
+    .filter((t) => !cleared.includes(t));
+  B.plan = null;
+  B.lastFix = {
+    label: plan.steps.length === 1 ? plan.steps[0].fix.label : `${plan.steps.length} fixes`,
+    snap, finding: cleared.join('"; "'), cleared: true, also,
+    cost: costLine({ before: plan.steps[0].r.before, after: plan.steps.at(-1).r.after }),
+  };
+  afterProjectChange();
+}
+
+function renderPlan(host) {
+  const plan = B.plan;
+  // Planned on the boat as it was: if it has changed since, the list is stale.
+  if (plan.snap && plan.snap !== fixSnapshot()) { B.plan = null; return; }
+  const left = plan.after?.findings.filter((f) => f.level !== 'note') || [];
+  const close = el('button', { class: 'btn', text: plan.steps.length ? 'Never mind' : 'OK',
+    onclick: () => { B.plan = null; renderBuildFindings(); } });
+  if (plan.error || !plan.steps.length) {
+    host.append(el('div', { class: 'fixed-banner plan' },
+      el('div', { class: 'grow' },
+        el('b', { text: plan.error ? `Could not try the fixes: ${plan.error}` : 'No one-click fix clears anything here.' }),
+        el('div', { class: 'd', text: 'What is left needs a hand: a line re-traced, or a plane on the part. '
+          + 'Each card says which.' })),
+      close));
+    return;
+  }
+  host.append(el('div', { class: 'fixed-banner plan' },
+    el('div', { class: 'grow' },
+      el('b', { text: `${plural(plan.steps.length, 'fix', 'fixes')} that work, tried in order on a copy:` }),
+      el('ol', {}, plan.steps.map((st) => el('li', {},
+        el('b', { text: st.fix.label }),
+        el('span', { text: ` — clears "${st.finding.title}". ${costLine(st.r)}.` })))),
+      el('div', { class: 'd', text: left.length
+        ? `Still to do by hand after them: ${left.map((f) => f.title).join('; ')}.`
+        : 'Nothing worth changing is left after them.' })),
+    el('div', { class: 'build-buttons' },
+      el('button', { class: 'btn primary', text: plan.steps.length > 1 ? 'Apply them all' : 'Apply it', onclick: applyPlan }),
+      close)));
+}
+
 function renderFixedBanner() {
   const host = $('#build-fixed');
   host.textContent = '';
+  if (B.plan) renderPlan(host);
   const f = B.lastFix;
   if (!f) return;
   host.append(el('div', { class: 'fixed-banner' },

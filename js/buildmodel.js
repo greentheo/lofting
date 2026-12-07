@@ -66,6 +66,7 @@ export function settingsFrom(project) {
     backboneThickness: o.backboneThickness ?? 0.75,
     setupHeight: Number.isFinite(o.setupHeight) ? o.setupHeight : undefined,
     staggerJoins: !!o.staggerJoins,
+    scarfJoins: !!o.scarfJoins,
   };
 }
 
@@ -290,7 +291,9 @@ export function buildModel(project, opts = {}) {
 
   // A butt in one plank on the same station as a butt in the plank next to it.
   for (const j of joins) {
-    j.lined = joins.some((o) => Math.abs(o.order - j.order) === 1 && o.rung === j.rung);
+    // Scarfed, a join is as strong as the plank: lined up, it is no hinge.
+    j.scarfed = !!settings.scarfJoins;
+    j.lined = !j.scarfed && joins.some((o) => Math.abs(o.order - j.order) === 1 && o.rung === j.rung);
     const s = strakes[j.order];
     j.a = s.edges[0][j.rung];
     j.b = s.edges[1][j.rung];

@@ -280,7 +280,11 @@ test('a transom traced too narrow in the plan: the planks overhang it, and by ho
 
 test('plank thickness: transom proud and the keel sharing space with the bottom, each by about that', () => {
   const t = 0.25;
-  const fs = fitCheck(buildModel(skiff(), { ...OPTS, plankThickness: t }));
+  // Cut inside the planking (the default: planks lap over its edge), the transom is not proud.
+  const lapped = fitCheck(buildModel(skiff(), { ...OPTS, plankThickness: t }));
+  assert.ok(!lapped.some((f) => f.check === 'transom' && /proud/.test(f.title)), 'cut inside the planking');
+  // Cut to the outside (planks butting onto its face), it reads proud by the plank.
+  const fs = fitCheck(buildModel(skiff(), { ...OPTS, plankThickness: t, transomButt: true }));
   const proud = fs.filter((f) => f.check === 'transom' && /proud/.test(f.title));
   assert.ok(proud.length, `transom not reported proud: ${fs.map((f) => f.title).join(' | ')}`);
   assert.ok(proud.every((f) => f.size < t * 1.6), proud.map((f) => f.size).join(','));
@@ -488,7 +492,7 @@ test('the transom and stem are offset by the plank thickness at any scale', () =
   // a double-size build, and the transom read half as proud.
   const t = 0.25;
   for (const scale of [1, 2]) {
-    const fs = fitCheck(buildModel(skiff(), { ...OPTS, scale, sheetLength: 192 * scale, sheetWidth: 48 * scale, plankThickness: t }));
+    const fs = fitCheck(buildModel(skiff(), { ...OPTS, scale, sheetLength: 192 * scale, sheetWidth: 48 * scale, plankThickness: t, transomButt: true }));
     const proud = fs.filter((f) => f.check === 'transom' && /proud/.test(f.title));
     assert.ok(proud.length, `scale ${scale}: ${fs.map((f) => f.title).join(' | ')}`);
     const worst = Math.max(...proud.map((f) => f.size));
@@ -575,6 +579,50 @@ test('lined-up butts: staggering at the cost of a piece is tried, and its cost i
   assert.ok(r.after.pieces >= r.before.pieces);
   assert.ok(!r.project.model, 'sanity');
   assert.ok(!fixesFor(f, r.project).some((x) => x.id === 'stagger'), 'not offered twice');
+});
+
+test('lined-up butts: scarfing the joins clears it, each piece a half-scarf longer at each join', async () => {
+  const { checkAll, fixesFor, trialFix } = await fixesMod();
+  const p = withStock(skiff(), 72);
+  p.output.plankThickness = 0.25;
+  const was = checkAll(p);
+  const f = was.findings.find((x) => x.check === 'butts');
+  assert.ok(f, was.findings.map((x) => x.title).join(' | '));
+  const fix = fixesFor(f, p).find((x) => x.id === 'scarf');
+  assert.ok(fix, 'scarfing offered');
+  const r = trialFix(p, f, fix, { before: was });
+  assert.ok(r.cleared, `still ${r.still?.title}`);
+  assert.ok(!r.added.length, r.added.map((a) => a.title).join(' | '));
+  // Cut outlines carry the scarf; the hull's own pieces are unchanged.
+  const S = 8 * 0.25, plank = (q) => q.model.sources.planking.panels;
+  const after = checkAll(r.project);
+  for (const pc of plank(after).filter((q) => q.scarfs)) {
+    const ends = (pc.scarfs.aft ? 1 : 0) + (pc.scarfs.fore ? 1 : 0);
+    const us = [...pc.edgeA, ...pc.edgeB, ...pc.tip].map((q) => q.u);
+    const bare = Math.max(...us) - Math.min(...us);
+    assert.ok(pc.length > bare + ends * S / 2 * 0.8 && pc.length < bare + ends * S / 2 + 0.05,
+      `${pc.name}: ${pc.length} vs ${bare} + ${ends} half-scarfs`);
+  }
+  assert.ok(plank(after).some((q) => q.scarfs), 'some piece is scarfed');
+  assert.ok(!fixesFor(f, r.project).some((x) => x.id === 'scarf'), 'not offered twice');
+});
+
+test('find the fixes that work: each one clears its finding, the cheapest is taken, nothing is touched', async () => {
+  const { checkAll, planFixes } = await fixesMod();
+  const p = withStock(skiff(), 72);
+  const json = JSON.stringify(p.toJSON());
+  const plan = planFixes(p);
+  assert.equal(JSON.stringify(p.toJSON()), json, 'the project itself is left alone');
+  const butts = plan.steps.find((st) => st.finding.check === 'butts');
+  assert.ok(butts, plan.steps.map((st) => st.fix.label).join(' | '));
+  // Staggering costs a plank piece; scarfing a whole sheet more (or nothing): the cheaper is taken.
+  assert.ok(butts.r.after.sheets - butts.r.before.sheets <= 0 || butts.fix.id === 'stagger', butts.fix.id);
+  for (const st of plan.steps) assert.ok(st.r.ok, st.fix.label);
+  // Applied in order to the real boat, they give what the plan found.
+  for (const st of plan.steps) st.fix.apply(p);
+  const now = checkAll(p);
+  assert.deepEqual(now.findings.map((f) => f.title).sort(), plan.after.findings.map((f) => f.title).sort());
+  assert.ok(!now.findings.some((f) => f.check === 'butts'));
 });
 
 test('a "fix" that loses the planks is not a fix, though every finding went with them', async () => {
@@ -1825,3 +1873,4 @@ test('archetype A: the dory is narrower on the bottom and tenderer; both stretch
   const long = new Project(deriveHull(ARCHETYPES.dory.make({}).toJSON(), { length: 1.15 }));
   assert.deepEqual(errors(fitCheck(buildModel(long, ARCH))).map((f) => f.title), []);
 });
+
