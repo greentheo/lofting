@@ -1342,3 +1342,194 @@ test('Float pictures: the side outline spans the boat, and the heeled B gives th
   // The tanks carry their ends for the side view.
   for (const t of r.tanks) assert.ok(t.x0 < t.x1 && (t.x === t.x0 || t.x === t.x1));
 });
+
+// ─── the deck (phase 4½) ──────────────────────────────────────────────────
+
+import { developRows, deckUnderSheer, PORT_DECK_CLEAR } from '../js/deck.js';
+
+const decked = (deck = {}, extra = []) => {
+  const p = tanked([{ type: 'gunwales' }, { type: 'breasthook' }, { type: 'quarterKnees' }, ...extra]);
+  p.features.push({ type: 'deck', params: deck });
+  return p;
+};
+const deckFindings = (m) => fitCheck(m).filter((f) => f.level !== 'note' && (/^(deck|ports)$/.test(f.check)
+  || (f.check === 'bend' && f.parts.some((id) => /carlin|coaming/.test(id)))));
+
+test('developRows: a strip of a cylinder unrolls exactly, its width the arc', () => {
+  // Rows along a cylinder of radius R about the x axis, from the top over 60°.
+  const R = 30, rows = [];
+  for (let k = 0; k <= 4; k++) {
+    const a = ((k / 4) * 60 * Math.PI) / 180;
+    rows.push(Array.from({ length: 13 }, (_, i) => ({ x: i * 4, y: R * Math.sin(a), z: R * Math.cos(a) })));
+  }
+  const d = developRows(rows);
+  assert.ok(d.distortion < 1e-9, `distortion ${d.distortion}`);
+  close(d.length, 48, 1e-9, 'length');
+  // Four chords of the arc, laid end to end: the girth across, not the straight chord.
+  close(d.width, 4 * 2 * R * Math.sin(Math.PI / 24), 1e-9, 'width is the girth across the rows');
+  // Every kept edge - along a row, across a rung, one diagonal a cell - is its length on the surface.
+  for (const [a, b, c] of d.tris) {
+    for (const [i, j] of [[a, b], [b, c], [c, a]]) {
+      const P = rows[Math.floor(i / 13)][i % 13], Q = rows[Math.floor(j / 13)][j % 13];
+      close(Math.hypot(d.flat[i].u - d.flat[j].u, d.flat[i].v - d.flat[j].v), Math.hypot(P.x - Q.x, P.y - Q.y, P.z - Q.z), 1e-9, 'edge');
+    }
+  }
+  assert.equal(d.loop.length, 2 * 13 + 2 * 3);
+});
+
+test('deck: a foredeck in halves, side decks, beams, carlins and coaming, all fitting', async () => {
+  const m = buildModel(decked(), LAPPED);
+  const deck = m.sources.outfit.deck;
+  assert.ok(deck && deck.xf > deck.xa);
+  const bow = m.sources.outfit.tanks.find((t) => t.end === 'fore');
+  close(deck.xf, bow.x, 1e-9, 'the foredeck stops over the bow tank\'s bulkhead');
+  const ids = m.parts.map((q) => q.id);
+  for (const id of ['outfit-deck-fore-port', 'outfit-deck-fore-stbd', 'outfit-carlin-port', 'outfit-king-plank',
+    'outfit-coaming-port', 'outfit-coaming-front']) assert.ok(ids.includes(id), id);
+  assert.ok(ids.some((id) => /^outfit-deck-side/.test(id)) && ids.some((id) => /^outfit-deck-halfbeam/.test(id)));
+  assert.deepEqual(deckFindings(m).map((f) => f.title), []);
+  for (const s of ['deck-framing', 'deck', 'coaming']) assert.ok(m.steps.some((q) => q.id === s), s);
+  const order = m.steps.map((q) => q.id);
+  assert.ok(order.indexOf('tanks') < order.indexOf('deck-framing') && order.indexOf('coaming') < order.indexOf('floorboards'));
+  // Deck pieces nest with the plank ply; beams, carlins and the king plank are on the stock list.
+  const { parts, outfit } = collectParts(decked(), LAPPED);
+  assert.ok(parts.some((q) => q.id === 'outfit-deck-fore' && q.qty === 2));
+  for (const n of ['Deck beam 1', 'Carlin strip', 'King plank']) assert.ok(outfit.stock.some((q) => q.name === n), n);
+  // The same ply as the planks (¼″ here) nests with them; any other is its own stock, on its own sheets.
+  assert.ok(parts.filter((q) => /^outfit-deck/.test(q.id)).every((q) => !q.stock));
+  const sep = collectParts(decked({ plyThickness: 0.375 }), LAPPED).parts;
+  const deckCut = sep.filter((q) => /^outfit-(deck|coaming)/.test(q.id));
+  assert.ok(deckCut.length && deckCut.every((q) => q.stock === '3/8″ ply'), deckCut.map((q) => q.stock).join());
+  const { nestByStock } = await import('../js/nesting.js');
+  const { partInstances } = await import('../js/cadexport.js');
+  const nest = nestByStock(partInstances(sep), LAPPED);
+  assert.ok(nest.sheets.some((q) => q.stock === '3/8″ ply') && nest.sheets.some((q) => !q.stock));
+  for (const sh of nest.sheets) {
+    const kinds = new Set(sh.placed.map((q) => q.piece.stock || ''));
+    assert.equal(kinds.size, 1, 'one stock to a sheet');
+    assert.equal(sh.stock || '', [...kinds][0]);
+  }
+  // Every piece fits the stock, and a long one is cut at a beam.
+  const beamXs = m.parts.filter((q) => /beam/.test(q.id)).map((q) => q.x);
+  for (const pc of deck.pieces) {
+    assert.ok(pc.x1 - pc.x0 <= 192, `${pc.name} is ${pc.x1 - pc.x0} long`);
+    assert.ok(pc.distortion < 0.125, `${pc.name} distortion ${pc.distortion}`);
+  }
+  for (const pc of deck.pieces.filter((q) => / [B-Z]$/.test(q.name))) {
+    assert.ok(beamXs.some((x) => Math.abs(x - pc.x0) < 1e-6), `${pc.name} starts on a beam`);
+  }
+  // It weighs something, as ply over its own curved area.
+  const mass = boatMass(m);
+  const g = mass.groups.find((q) => q.key === 'deck');
+  assert.ok(g && g.lb > 1 && g.z > m.sources.outfit.hq.keelAt(g.x));
+  const fore = m.parts.find((q) => q.id === 'outfit-deck-fore-port');
+  assert.equal(mass.items.find((q) => q.id === fore.id).material, 'ply');
+  assert.equal(mass.items.find((q) => q.id === 'outfit-deck-beam-0').material, 'timber');
+});
+
+test('deck: long side decks and coamings split to the sheet, the butts on beams', async () => {
+  const m = buildModel(decked(), { ...LAPPED, sheetLength: 72 });
+  const side = m.sources.outfit.deck.pieces.filter((q) => /Side deck/.test(q.name));
+  assert.ok(side.length >= 2, `${side.length} pieces`);
+  const beamXs = m.parts.filter((q) => /beam/.test(q.id)).map((q) => q.x);
+  for (const pc of side.slice(1)) assert.ok(beamXs.some((x) => Math.abs(x - pc.x0) < 1e-6), `${pc.name} butts on a beam`);
+  assert.deepEqual(deckFindings(m).map((f) => f.title), []);
+  // Every cut piece - deck and coaming - is shorter than the stock it is cut from.
+  const S72 = { ...LAPPED, sheetLength: 72 };
+  const { usableStock } = await import('../js/nesting.js');
+  const max = usableStock(S72).length;
+  const cut = collectParts(decked(), S72).parts.filter((q) => /^outfit-(deck|coaming)/.test(q.id));
+  assert.ok(cut.some((q) => /^outfit-coaming-side-b/.test(q.id)), 'the coaming is cut in pieces too');
+  for (const q of cut) assert.ok(q.length <= max + 1e-6, `${q.name} is ${q.length} on ${max} stock`);
+});
+
+test('deck checks: each one catches its own mistake', () => {
+  const fresh = () => buildModel(decked(), LAPPED);
+  const caught = (mutate, re) => {
+    const m = fresh();
+    mutate(m);
+    const f = deckFindings(m);
+    assert.ok(f.some((q) => re.test(q.title)), `${re}: ${f.map((q) => q.title).join(' | ') || 'nothing'}`);
+  };
+  const part = (m, id) => m.parts.find((q) => q.id === id);
+  // the deck's edge off the sheer plank
+  caught((m) => { const p = part(m, 'outfit-deck-fore-port'); p.target = p.target.map((q) => ({ ...q, y: q.y + 0.5 })); },
+    /Foredeck half overhangs the sheer plank/);
+  // a beam short of the inwale
+  caught((m) => { const b = m.parts.find((q) => /halfbeam-1-port/.test(q.id)); b.top = b.top.map((q) => ({ ...q, y: q.y - 0.5 })); },
+    /short of the inwale/);
+  // a deck piece that does not lie flat
+  // (Pushed out of its surface a piece hardly changes length - that is why ply
+  // bends - so the mistake that matters is one in it: half the piece stretched.)
+  caught((m) => {
+    const p = part(m, 'outfit-deck-fore-port'), n = p.grid.m;
+    p.target = p.target.map((q, j) => (Math.floor(j / n) >= 2 && j % n > n / 2 ? { ...q, x: q.x + 0.4 } : q));
+  }, /out over two feet/);
+  // a kinked carlin, a kinked coaming
+  caught((m) => { const c = part(m, 'outfit-carlin-port'); const k = c.path.length >> 1; c.path = c.path.map((q, i) => (i === k ? { ...q, y: q.y - 1 } : q)); },
+    /carlins are bent tighter/);
+  caught((m) => { const c = part(m, 'outfit-coaming-port'); const k = c.bottom.length >> 1; c.bottom = c.bottom.map((q, i) => (i === k ? { ...q, y: q.y - 1 } : q)); },
+    /coaming bends tighter/);
+  // a tank top up into the beams
+  caught((m) => { const t = m.parts.find((q) => /^outfit-tanktop-fore/.test(q.id)); t.target = t.target.map((q) => ({ ...q, z: q.z + 12 })); },
+    /up into deck beam|under deck beam/);
+  // a beam run forward into the breasthook
+  caught((m) => {
+    const h = part(m, 'outfit-breasthook'), b = part(m, 'outfit-deck-beam-0');
+    b.x = Math.max(...h.target.map((q) => q.x)) - 2;
+    b.top = b.top.map((q) => ({ ...q, y: q.y * 0.1 }));
+  }, /runs into the breasthook/);
+  // a port off the edge of its top, and one right under the deck
+  caught((m) => { const t = m.parts.find((q) => /^outfit-tanktop-aft/.test(q.id)); t.port = { ...t.port, y: 30 }; },
+    /port in the stern tank top (runs off|is too near)/);
+  caught((m) => { const t = m.parts.find((q) => /^outfit-tanktop-fore/.test(q.id)); t.port = { ...t.port, z: m.sources.outfit.deck.z(t.port.x, 0) - 1 }; },
+    /over the port in the bow tank/);
+});
+
+test('ports: one in each tank top, marked on the cut part, clear of the deck, and in the hardware', () => {
+  const { parts, outfit } = collectParts(decked(), LAPPED);
+  for (const t of outfit.tanks) {
+    const top = parts.find((q) => q.id === `outfit-tanktop-${t.key}`);
+    assert.ok(top.marks.some((mk) => /port/.test(mk.label || '')), `${t.name} port marked`);
+    const mp = outfit.model.find((q) => q.id === top.id).port;
+    assert.ok(mp && mp.r === 3 && outfit.deck.z(mp.x, 0) - mp.z >= PORT_DECK_CLEAR);
+  }
+  assert.equal(outfit.hardware.length, outfit.tanks.length);
+  // Off, they go.
+  const off = collectParts(decked({}, []), LAPPED);
+  assert.ok(off.outfit.hardware.length > 0);
+  const p = decked();
+  p.features.find((f) => f.type === 'buoyancy').params = { ports: false };
+  assert.equal(collectParts(p, LAPPED).outfit.hardware.length, 0);
+});
+
+test('deck in the Float tab: the water comes in over the coaming, later than over an open gunwale', () => {
+  const S = { ...LAPPED };
+  const open = hydroReport(tanked([{ type: 'gunwales' }, { type: 'breasthook' }, { type: 'quarterKnees' }]), S, { crew: 150 });
+  const r = hydroReport(decked(), S, { crew: 150 });
+  assert.ok(r.deck && open.deck === null);
+  assert.ok(open.heel.downflood != null);
+  assert.ok(r.heel.downflood == null || r.heel.downflood > open.heel.downflood,
+    `decked ${r.heel.downflood} vs open ${open.heel.downflood}`);
+  // The deck's section where it is open and where it is decked across.
+  const mid = r.deck.at((r.deck.xa + r.deck.xf) / 2), bow = r.deck.at(r.deck.xf + 2);
+  assert.ok(mid.open > 0 && mid.coaming > mid.inner && bow.open === 0 && bow.centre > bow.edge);
+  // Heavier by the deck.
+  assert.ok(r.weight.total > open.weight.total);
+});
+
+test('tank search under a deck: no tank top is tried up into the deck beams', async () => {
+  const S = { ...LAPPED };
+  const p = decked();
+  const res = await placeTanks(p, S, { crew: 150 });
+  assert.ok(res.ready, res.why);
+  const under = deckUnderSheer(p);
+  const half = buildModel(p, S).sources.half;
+  for (const t of res.trials) {
+    t.stations.forEach((name, k) => {
+      const s = half.find((q) => String(q.station) === String(name));
+      const depth = Math.max(...s.points.map((q) => q.z)) - Math.min(...s.points.map((q) => q.z));
+      assert.ok(t.heights[k] <= depth - under + 1e-6, `${name} at ${t.heights[k]} under a ${depth} side`);
+    });
+  }
+});

@@ -32,6 +32,7 @@
 // Pure: no DOM. The Float tab runs it with a pause now and then so the page
 // keeps drawing; the tests await it the same way.
 
+import { deckUnderSheer } from './deck.js';
 import { hydroReport, BAIL_MARGIN } from './hydro.js';
 import { trialCopy } from './fixes.js';
 import { featureParams, FEATURES } from './outfit.js';
@@ -124,9 +125,11 @@ export async function placeTanks(project, settings, hydro = {}, opts = {}) {
   // How high each tank may go at a station: from seat height (or lower, if
   // it is set lower) up to an inch under the sheer, in inch steps.
   const seatHeight = FEATURES.buoyancy.defaults().tanks[0].height;
+  // Decked, a top stays under the deck beams; otherwise an inch under the sheer.
+  const under = Math.max(UNDER_SHEER, deckUnderSheer(project) ?? 0);
   const heightsAt = (t, s) => {
     const keel = Math.min(...s.points.map((q) => q.z)), sheer = Math.max(...s.points.map((q) => q.z));
-    const lo = Math.min(seatHeight, t.height), hi = sheer - keel - UNDER_SHEER;
+    const lo = Math.min(seatHeight, t.height), hi = sheer - keel - under;
     const out = [lo];
     for (let h = Math.floor(lo) + 1; h <= hi + 1e-9; h++) out.push(h);
     return out.filter((h) => h <= hi + 1e-9);

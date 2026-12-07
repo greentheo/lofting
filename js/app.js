@@ -11,7 +11,7 @@ import { waterlineHeight, looksLikeWrongView, findCoincident, curvePlane, isLand
 import { prepareSections, collectParts, partInstances, plankedSections } from './cadexport.js';
 import { buildFullBundle, buildBookPdf, buildPackage, packageManifest, PAPER } from './packages.js';
 import { buildPlanking } from './planking.js';
-import { nestPartsShape } from './nesting.js';
+import { nestPartsShape, nestByStock } from './nesting.js';
 import { drawAssembly } from './assembly.js';
 import { sweepScales, frontier, scaleSteps, hullLength } from './scalesweep.js';
 import { downloadBlob } from './dxf.js';
@@ -1288,7 +1288,7 @@ function previewNest() {
   const ids = selectedIds();
   const chosen = (S._parts || []).filter((p) => ids.has(p.id));
   if (!chosen.length) return null;
-  return nestPartsShape(partInstances(chosen), cadOptions());
+  return nestByStock(partInstances(chosen), cadOptions());
 }
 
 function drawPanels(cv, planking) {
@@ -2250,6 +2250,24 @@ function renderOutfit() {
             + `Where a mould stays in at that station, it is the bulkhead: left solid below the tank top. Check the `
             + `Float tab: swamped, the tanks should hold the boat near level with the sheer out of the water.` }));
       }
+      if (type === 'deck') {
+        // Where the foredeck stops aft (and the aft deck forward): at a station, or automatic.
+        const list = el('div', { class: 'seats' });
+        const pick = (key, label, auto) => {
+          const sel = el('select', { onchange: (e) => setFeature(type, (f) => { f.params[key] = e.target.value || null; }) },
+            el('option', { value: '', text: auto }),
+            ...S.project.stations.map((st) => el('option', { value: st.name, text: stationLabel(st.name) })));
+          sel.value = params[key] ?? '';
+          list.append(el('div', { class: 'field row seat-row' }, el('label', {}, el('span', { text: label }), sel)));
+        };
+        if (params.fore) pick('foreTo', 'Foredeck back to', 'automatic: the bow tank\'s bulkhead');
+        if (params.aft) pick('aftTo', 'Aft deck forward to', 'automatic: the stern tank\'s bulkhead');
+        card.append(el('h5', { text: 'How far' }), list,
+          el('p', { class: 'note', text: 'Automatic stops the foredeck over the bow tank\'s bulkhead (or about a third of '
+            + 'the length in from the stem with no tank), so the beam there carries the tank top\'s end and the coaming\'s '
+            + 'front. The deck is cut from its own ply (¼″ by default, on its own sheets); long side decks are cut in '
+            + 'pieces that butt on a beam. Tanks under the deck are kept below its beams.' }));
+      }
       if (type === 'thwarts') {
         const seats = params.seats || [];
         const list = el('div', { class: 'seats' });
@@ -2326,6 +2344,15 @@ function renderStock() {
   for (const u of sl.unbuyable) {
     host.append(el('p', { class: 'note warn', text: `${u.name}: ${small(u.t)} × ${small(u.w)} is bigger than any common board — glue it up from two.` }));
   }
+  if (outfit.hardware?.length) {
+    const hw = new Map();
+    for (const h of outfit.hardware) {
+      const q = hw.get(h.name) || { ...h, qty: 0, notes: [] };
+      q.qty += h.qty; q.notes.push(h.note); hw.set(h.name, q);
+    }
+    host.append(el('h5', { text: 'Hardware' }), el('ul', { class: 'note' },
+      ...[...hw.values()].map((h) => el('li', { text: `${h.qty} × ${h.name}: ${h.notes.join('; ')}` }))));
+  }
   const sheet = outfit.sheet;
   if (sheet.length) {
     host.append(el('p', { class: 'note', text: 'On the cut sheets with the planks: '
@@ -2338,6 +2365,13 @@ const SCARF_TEXT = (l) => `with ${l.segments - 1} scarf${l.segments > 2 ? 's' : 
 
 // ─── float ────────────────────────────────────────────────────────────────
 // Hydrostatics, from the hull lines at the build scale. See hydro.js.
+
+/** Where the water first gets in when she heels: the gunwale, or with a deck the coaming. */
+function floodLip(r) {
+  if (!r.deck) return { the: 'the low gunwale', The: 'The gunwale' };
+  if (r.deck.side && r.deck.coaming > 0) return { the: 'the low coaming', The: 'The coaming' };
+  return { the: 'the deck\'s low edge', The: 'The deck\'s edge' };
+}
 
 function hydroSettings() {
   return { crew: 200, hull: null, propulsion: 'oars', water: 'fresh', plyDensity: 30, plyThickness: null,
@@ -2476,12 +2510,13 @@ function renderFloat() {
   if (r.heel) {
     const hv = r.heel;
     const W = r.hull + r.crew;
+    const lip = floodLip(r);
     host.append(el('h4', { text: 'Will it stay upright?' }));
     const lines = [
       `GM ${L(hv.gm)}: how far the hull's centre of buoyancy swings out per unit of heel, less how high the weight is. `
       + 'The bigger, the stiffer it feels to step into.',
-      hv.downflood != null ? `Heeled ${deg(hv.downflood)}, the water comes in over the low gunwale - an open boat's limit.`
-        : 'The gunwale stays out of the water right over to 90°.',
+      hv.downflood != null ? `Heeled ${deg(hv.downflood)}, the water comes in over ${lip.the} - ${r.deck ? 'the decked boat\'s' : 'an open boat\'s'} limit.`
+        : `${lip.The} stays out of the water right over to 90°.`,
     ];
     host.append(el('p', { class: 'note', text: lines.join(' ') }));
     const list = el('ul', { class: 'checks' });
@@ -2506,8 +2541,9 @@ function renderFloat() {
     host.append(gzChart(hv, W, L, deg, heel.show));
     host.append(el('p', { class: 'note', text: 'The chart is that arm at every angle. It grows as the boat heels, '
       + 'peaks, then shrinks; where it would cross zero the boat stops pushing back and goes over. The dashed line is '
-      + 'where water starts coming over the low gunwale - for an open boat that is the real limit, and the curve past '
-      + 'it is for a boat that is not open. Hover the chart, or drag the slider, to see the boat at that angle.' }));
+      + `where water starts coming over ${lip.the} - for ${r.deck ? 'this boat' : 'an open boat'} that is the real limit, and the curve past `
+      + `it is for a boat that is closed in. ${r.deck ? 'The deck and coaming keep the water out further over than an open gunwale would. ' : ''}`
+      + 'Hover the chart, or drag the slider, to see the boat at that angle.' }));
   }
 
   // ── swamped and capsized ──
@@ -2626,7 +2662,7 @@ function heelCard(r, L, lb, deg) {
       ? 'Upright, B is right under G: no arm, nothing to push back with - and nothing to push back against.'
       : v.gz >= 0
         ? `Heeled ${d}°: B is ${L(v.gz)} outboard of G, so the boat pushes back upright with `
-          + `${Math.round((W * v.gz) / 12)} lb·ft (${lb(W)} × ${L(v.gz)}).${v.flooded ? ' But the water is coming in over the gunwale.' : ''}`
+          + `${Math.round((W * v.gz) / 12)} lb·ft (${lb(W)} × ${L(v.gz)}).${v.flooded ? ` But the water is coming in over ${floodLip(r).the}.` : ''}`
         : `Heeled ${d}°: B has moved back inboard of G, so the forces now push it further over: it capsizes.`;
   };
   slider.addEventListener('input', () => show(Number(slider.value)));

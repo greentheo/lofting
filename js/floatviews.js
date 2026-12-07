@@ -10,6 +10,10 @@
 //   heel view    a section seen from astern, heeled to an angle: the water
 //                level, G and B, and the sideways gap between them - the
 //                righting arm the chart plots.
+//
+// With a deck, both draw it: the foredeck's crown and the coaming from the
+// side, and from astern the deck in that section - and it is over the
+// coaming, not the gunwale, that the water comes in.
 
 import { prepareHull, immersed, fullSection } from './stability.js';
 
@@ -116,6 +120,25 @@ export function sideView(r, which, fmt) {
     svg.append(sv('path', { d: pathOf(poly.map(Pb)), class: 'fv-tank' }));
     const c0 = Pb({ x: (t.x0 + t.x1) / 2, z: t.top - 2.5 });
     svg.append(sv('text', { x: c0.x, y: c0.y, class: 'fv-tank-label', 'text-anchor': 'middle' }, 'air'));
+  }
+  // The deck: the foredeck's crown, and the coaming round the cockpit.
+  if (r.deck) {
+    const D = r.deck, xs0 = Math.min(...outline.map((q) => q.x)), xs1 = Math.max(...outline.map((q) => q.x));
+    const run = (a, b, f) => {
+      const n = Math.max(2, Math.ceil((b - a) / 3));
+      return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n).map((x) => f(D.at(x)));
+    };
+    const band = (a, b, lo, hi) => {
+      if (b - a < 0.5) return;
+      const top = run(a, b, hi), bot = run(a, b, lo).reverse();
+      svg.append(sv('path', { d: pathOf([...top, ...bot].map(Pb)), class: 'fv-deck' }));
+    };
+    const fwd = Math.min(D.xf, xs1), aft = D.aft ? Math.max(D.xa, xs0) : xs0;
+    band(fwd, xs1 - 0.5, (d) => ({ x: d.x, z: d.edge }), (d) => ({ x: d.x, z: d.centre + d.t }));
+    if (D.aft) band(xs0 + 0.5, aft, (d) => ({ x: d.x, z: d.edge }), (d) => ({ x: d.x, z: d.centre + d.t }));
+    if (D.side && D.coaming > 0 && fwd - aft > 1) {
+      band(aft + 0.01, fwd - 0.01, (d) => ({ x: d.x, z: d.edge }), (d) => ({ x: d.x, z: d.coaming ?? d.edge }));
+    }
   }
   svg.append(sv('line', { x1: 0, x2: W, y1: yW, y2: yW, class: 'fv-wl' }));
 
@@ -233,10 +256,35 @@ export function heelView(r, deg, fmt) {
   svg.append(sv('path', { d: hullPath, class: 'fv-hull' }));
   svg.append(sv('rect', { x: 0, y: Math.max(0, yW), width: W, height: Math.max(0, Hh - yW), class: 'fv-water' }));
   svg.append(sv('path', { d: hullPath, class: 'fv-hull-line' }));
+  // The deck in this section: decked right across, or side decks and the coaming.
+  const d = r.deck?.at(row.s.x);
+  if (d) {
+    const curve = (y0, y1, dz = 0) => Array.from({ length: 9 }, (_, i) => {
+      const y = y0 + ((y1 - y0) * i) / 8;
+      const f = Math.min(1, Math.abs(y) / d.Y);
+      return { y, z: d.edge + (d.centre - d.edge) * (1 - f * f) + dz };
+    });
+    const slab = (y0, y1) => {
+      const pts = [...curve(y0, y1, d.t), ...curve(y0, y1).reverse()].map(E);
+      svg.append(sv('path', { d: pathOf(pts.map((q) => ({ x: X(q), y: Y(q.h) }))), class: 'fv-deck' }));
+    };
+    if (!d.open) slab(-d.Y, d.Y);
+    else {
+      for (const sg of [1, -1]) {
+        slab(sg * d.open, sg * d.Y);
+        if (d.coaming != null) {
+          const q0 = E({ y: sg * d.open, z: d.inner - 1.5 }), q1 = E({ y: sg * d.open, z: d.coaming });
+          svg.append(sv('line', { x1: X(q0), y1: Y(q0.h), x2: X(q1), y2: Y(q1.h), class: 'fv-coaming' }));
+        }
+      }
+    }
+  }
   if (p.flooded) {
-    // Water over the low gunwale: mark where it comes in. Heeled to
-    // starboard, that is the top of the starboard side (y < 0).
-    const gun = E(poly.filter((q) => q.y < 0).reduce((b, q) => (q.z > b.z ? q : b)));
+    // Water over the low gunwale (or, decked, the coaming): mark where it
+    // comes in. Heeled to starboard, that is on the starboard side (y < 0).
+    const low = d && d.open ? { y: -d.open, z: d.coaming ?? d.inner + d.t }
+      : d ? { y: -d.Y, z: d.edge + d.t } : null;
+    const gun = E(low || poly.filter((q) => q.y < 0).reduce((b, q) => (q.z > b.z ? q : b)));
     const lx = X(gun), ly = Y(gun.h);
     svg.append(sv('circle', { cx: lx, cy: ly, r: 5, class: 'fv-flood' }));
     svg.append(sv('text', { x: W - 8, y: 14, class: 'fv-label fv-bad', 'text-anchor': 'end' }, 'water coming in ◯'));

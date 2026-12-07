@@ -388,7 +388,7 @@ export function layoutStockSheets(sheets, opts = {}) {
     pg.gray(0.35).lineWidth(0.6).dash(0);
     const y = margin * PT_PER_INCH * 0.5;
     pg.text(`${opts.title || 'Lofting'} - stock sheet ${idx + 1} of ${sheets.length}`
-      + ` - ${opts.stockLabel || `${stockW} x ${stockL}`} at 1:${scale}`,
+      + ` - ${opts.stockLabel || `${stockW} x ${stockL}`}${sheet.stock ? ` ${sheet.stock}` : ''} at 1:${scale}`,
       margin * PT_PER_INCH, y + 9, 8);
 
     const barIn = scaleBarLength(scale, usableW * scale);

@@ -323,8 +323,8 @@ export function createViewer(host, cb = {}) {
 
     if (part.kind === 'board') {
       // A flat plate in place, thickened towards `toward` (down, for a seat or knee).
-      const contour = part.flat.map((q) => new THREE.Vector2(q.u, q.v));
-      const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+      // A curved one (a deck piece) brings its own triangles and outline order.
+      const tris = part.tris || THREE.ShapeUtils.triangulateShape(part.flat.map((q) => new THREE.Vector2(q.u, q.v)), []);
       const n = part.target.length;
       const P = new Float64Array(part.target.flatMap((q) => [q.x, q.y, q.z]));
       const N = vertexNormals(P, tris, n);
@@ -335,11 +335,11 @@ export function createViewer(host, cb = {}) {
       thicken(P, tris, n, (part.thickness || 0.5) * (s >= 0 ? 1 : -1), out);
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(out, 3));
-      geo.setIndex(shellIndex(tris, [...Array(n).keys()], n));
+      geo.setIndex(shellIndex(tris, part.loop || [...Array(n).keys()], n));
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, material(COLORS.outfit));
       group.add(mesh); entry.meshes.push(mesh);
-      group.add(outlineLoop(part.target, 0xfff0d0));
+      group.add(outlineLoop(part.loop ? part.loop.map((k) => part.target[k]) : part.target, 0xfff0d0));
       return entry;
     }
 

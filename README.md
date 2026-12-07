@@ -428,7 +428,10 @@ Two pictures, drawn to scale from the same numbers as the tables:
 - **The boat from astern, heeled**, at the angle on a slider or wherever you
   hover the righting-arm chart. B slides out toward the low side, and the
   sideways gap between G and B is the righting arm the chart plots. Past the
-  downflooding angle, the low gunwale is marked where the water comes in.
+  downflooding angle, the low gunwale (or with a deck, the low coaming) is
+  marked where the water comes in.
+- **With a deck**, both pictures draw it: from the side the foredeck's crown
+  and the coaming, from astern the deck in that section.
 
 The hull's own sections, at the build scale and on the hull lines, integrated
 below a waterline: each section's immersed area is exact for its polygon, and
@@ -437,8 +440,10 @@ along the boat close.
 
 - **What it weighs, and where.** Every part's weight comes from its shape as
   it stands in the Build tab, times its thickness and density:
-  - plywood for the planks, the transom, the knees, floors and tanks;
-  - timber for the backbone, thwarts, gunwales, risers and floorboards.
+  - plywood for the planks, the transom, the knees, floors, tanks, deck and
+    coaming (the curved deck pieces over their own area on the beams);
+  - timber for the backbone, thwarts, gunwales, risers, floorboards, deck
+    beams, carlins and king plank.
 
   Its centre comes from where it stands. On top is 15% for glue, fastenings
   and paint, spread like the wood. A table gives each group's weight and
@@ -455,7 +460,9 @@ along the boat close.
   - It is drawn against heel, with a crosshair to read off, and a table.
   - GM is the curve's slope at upright.
   - The downflooding angle is where the water first comes over the low
-    gunwale, the limit for an open boat.
+    gunwale, the limit for an open boat. With a deck it is where the water
+    first reaches the coaming top (or the deck's inner edge, with no
+    coaming), or the transom's top where the cockpit is open aft.
   - Two checks: the crew shifting a foot to one side, and moving right out to
     the gunwale.
 - **Swamped and capsized.** Full of water, what holds the boat up is the air
@@ -598,6 +605,45 @@ to come back to STN 3. At 3½, the boat swamps down by the bow with the bow
 under. The search agrees: STN 1 and STN 3 at seat height are the smallest
 that pass with 200 lb aboard. With 500 lb aboard, the bow tank has to go up
 to 13″.
+
+Each tank top gets a **6″ screw-in inspection port** (O-ring sealed), so the
+tank can be opened and dried and still counts as buoyancy. It goes on the
+centreline in the top's longest clear stretch, is marked on the cut part, and
+is listed under Hardware with the stock list. Switch ports off, or change the
+size, on the tanks' card.
+
+### The deck
+
+Switch on **Deck and coaming** and the boat gets:
+- **a foredeck** from the stem back to the bow tank's bulkhead (or a station
+  you pick), in **two halves** that meet on a king plank on the centreline;
+- **side decks** 5″ wide along each gunwale, from the foredeck to the
+  transom;
+- an **aft deck**, off by default;
+- **beams** at most 12″ apart: full ones under the foredeck, half beams from
+  the inwale to the carlin under the side decks, sawn to the camber;
+- **carlins** under the side decks' inner edge, laminated in two strips;
+- a **coaming** 2½″ above the deck round the cockpit: plumb ply against the
+  carlins, and a front piece against the cockpit beam.
+
+The deck is crowned ⅜″ a foot. It is cut from its own ply, ¼″ by default
+(the coaming from two layers of it), on its own sheets in the nest unless it
+is the plank ply too. Each piece is unrolled from the beams row by row, the
+way a plank is, and long pieces (and long coaming sides) are cut at a beam so
+every butt lands on one. The locker under the foredeck stays open aft, so
+there is no hatch. Tanks under the deck are kept under its beams, by the tank
+search too.
+
+The Build tab checks it:
+- the deck's edge against the sheer plank's top edge;
+- every beam end against the inwale;
+- every deck piece's cut shape against where it lies, over two-foot diagonals;
+- the carlins' and coaming's bends;
+- tank tops under the beams, no beam into the breasthook;
+- every port with wood round it, clear of the framing and the deck.
+
+On the Pooduck the deck, beams, carlins and coaming weigh about 32 lb, and
+the water comes in at about 43° of heel instead of 25°.
 
 ### Floors and floorboards
 
@@ -1199,8 +1245,8 @@ npm run serve
 ## Not there yet
 
 - **The rest of the outfit.** Gunwales, breasthook, quarter knees, thwarts,
-  risers, moulds left in as frames, floors, floorboards and buoyancy tanks
-  are in (the Outfit tab), and the Float tab floats the whole boat. Sawn frames
+  risers, moulds left in as frames, floors, floorboards, buoyancy tanks and
+  the deck are in (the Outfit tab), and the Float tab floats the whole boat. Sawn frames
   at any position, steam-bent ribs, side tanks, rowing and the rig are not
   yet; DESIGN-SPEC.md has the order.
 - **Laps in 3D.** Every lapstrake plank is developed on the mould line, so in

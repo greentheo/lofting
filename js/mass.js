@@ -11,7 +11,8 @@
 //   backbone       keel, stem, hog and outer keel, outline times siding: timber
 //   frames         moulds left in, once cut out: the mould stock, plywood
 //   ply outfit     knees, floors, tank bulkheads and tops: plywood
-//   lumber outfit  thwarts, gunwales, risers, floorboards: timber
+//   lumber outfit  thwarts, gunwales, risers, floorboards, deck beams: timber
+//   deck           its ply over its own triangles on the boat, like a plank
 //
 // The strongback, the moulds that come out and the stem post are building
 // jigs, not boat, and weigh nothing here.
@@ -103,6 +104,7 @@ function groupOf(part) {
   if (part.feature === 'floors' || part.feature === 'floorboards') return 'floors';
   if (part.feature === 'buoyancy') return 'tanks';
   if (part.feature === 'thwarts') return 'seats';
+  if (part.feature === 'deck') return 'deck';
   return 'sheer';                                          // gunwales, breasthook, quarter knees
 }
 
@@ -114,6 +116,7 @@ export const GROUPS = {
   sheer: 'gunwales, breasthook and knees',
   seats: 'thwarts and risers',
   tanks: 'buoyancy tanks',
+  deck: 'deck, beams, carlins and coaming',
 };
 
 /**
@@ -130,12 +133,15 @@ export function partMass(part, opts = {}) {
     volume = s.area * t; c = s.c; material = 'ply';
   } else if (part.kind === 'transom' || part.kind === 'frame' || part.kind === 'backbone'
              || (part.kind === 'board' && part.outfit)) {
-    const s = planeArea(part.target);
+    // A curved board (a deck piece, a coaming) carries its own triangles.
+    const s = part.tris ? surfaceArea(part.target, part.tris) : planeArea(part.target);
     volume = s.area * (part.thickness || 0); c = s.c;
-    material = part.kind === 'backbone' || (part.kind === 'board' && !PLY_FEATURES.has(part.feature)) ? 'timber' : 'ply';
+    material = part.material
+      || (part.kind === 'backbone' || (part.kind === 'board' && !PLY_FEATURES.has(part.feature)) ? 'timber' : 'ply');
   } else if (part.kind === 'stick' && part.rails) {
     const s = railVolume(part.rails);
     volume = s.volume; c = s.c;
+    if (part.material) material = part.material;
   } else {
     return null;                                           // jigs: strongback, moulds, stem post
   }

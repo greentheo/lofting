@@ -319,3 +319,24 @@ export function nestPartsShape(pieces, opts = {}) {
 
   return { sheets: sheets.map(({ placed }) => ({ placed })), oversize };
 }
+
+/**
+ * Nest parts of different stock - ½″ plank ply, ¼″ deck ply - each onto its
+ * own sheets. A part says which with `stock`; parts that do not are the main
+ * stock (the plank ply). Each sheet carries its stock's name.
+ */
+export function nestByStock(pieces, opts = {}) {
+  const groups = new Map();
+  for (const p of pieces) {
+    const k = p.stock || '';
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(p);
+  }
+  const sheets = [], oversize = [];
+  for (const [k, list] of [...groups.entries()].sort((a, b) => (a[0] ? 1 : 0) - (b[0] ? 1 : 0))) {
+    const n = nestPartsShape(list, opts);
+    for (const s of n.sheets) { if (k) s.stock = k; sheets.push(s); }
+    oversize.push(...n.oversize);
+  }
+  return { sheets, oversize };
+}

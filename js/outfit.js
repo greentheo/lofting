@@ -121,19 +121,57 @@ export const FEATURES = {
     note: 'The ends of the boat closed off and sealed: a stern tank under the stern sheets, a bow tank '
       + 'forward. Each is a bulkhead at a station (the frame, where a mould stays in) and a flat top at '
       + 'seat height. The Float tab checks them swamped and capsized.',
-    defaults: () => ({ foam: false, thickness: 0.5,
+    defaults: () => ({ foam: false, thickness: 0.5, ports: true, port: 6,
                        tanks: [{ name: 'Stern tank', end: 'aft', station: null, height: 9 },
                                { name: 'Bow tank', end: 'fore', station: null, height: 9 }] }),
     fields: [
       { key: 'thickness', label: 'Bulkheads and tops (glued up from the plank ply)', kind: 'length' },
       { key: 'foam', label: 'Filled with foam instead of sealed air', kind: 'bool' },
+      { key: 'ports', label: 'A screw-in inspection port in each top', kind: 'bool' },
+      { key: 'port', label: 'Port size (the hole)', kind: 'length' },
     ],
-    why: { foam: 'foam cannot leak, but weighs about 2 lb a cubic foot and is hard to dry out behind' },
+    why: { foam: 'foam cannot leak, but weighs about 2 lb a cubic foot and is hard to dry out behind',
+           port: 'a 6″ screw-in deck plate takes a hand and a sponge, and seals with its O-ring' },
+  },
+  deck: {
+    name: 'Deck and coaming',
+    note: 'A foredeck over the bow and a side deck along each gunwale, plywood on cambered beams, with a '
+      + 'coaming round the cockpit to keep the water out when she heels. The foredeck is two halves meeting '
+      + 'on a king plank; the side decks\' inner edge sits on a carlin, and the coaming stands against it. '
+      + 'The locker under the foredeck stays open aft, so there is no hatch. The Float tab floods her over '
+      + 'the coaming instead of the gunwale.',
+    defaults: () => ({ fore: true, foreTo: null, side: true, width: 5, aft: false, aftTo: null, camber: 0.375,
+                       plyThickness: 0.25, layers: 1, beamSpacing: 12, beamDepth: 1.5, beamThick: 0.75, carlinW: 0.75,
+                       carlinH: 1.5, carlinLayers: 2, king: 2.5, coaming: 2.5, coamingLayers: 2 }),
+    fields: [
+      { key: 'fore', label: 'Foredeck', kind: 'bool' },
+      { key: 'side', label: 'Side decks', kind: 'bool' },
+      { key: 'aft', label: 'Aft deck', kind: 'bool' },
+      { key: 'width', label: 'Side deck width', kind: 'length' },
+      { key: 'camber', label: 'Camber, per foot of width', kind: 'length' },
+      { key: 'plyThickness', label: 'Deck ply thickness', kind: 'length' },
+      { key: 'layers', label: 'Deck ply layers', kind: 'int', min: 1, max: 4 },
+      { key: 'beamSpacing', label: 'Beams at most this far apart', kind: 'length' },
+      { key: 'beamDepth', label: 'Beam depth', kind: 'length' },
+      { key: 'beamThick', label: 'Beam thickness (fore and aft)', kind: 'length' },
+      { key: 'carlinW', label: 'Carlin thickness', kind: 'length' },
+      { key: 'carlinH', label: 'Carlin depth', kind: 'length' },
+      { key: 'carlinLayers', label: 'Carlin laminated in strips', kind: 'int', min: 1, max: 6 },
+      { key: 'king', label: 'King plank width', kind: 'length' },
+      { key: 'coaming', label: 'Coaming height above the deck', kind: 'length' },
+      { key: 'coamingLayers', label: 'Coaming, layers of the deck ply', kind: 'int', min: 1, max: 4 },
+    ],
+    why: { width: 'about 5″ is a hand-hold and a place to sit out on a 12–16′ boat',
+           camber: '⅜″ a foot sheds water and stiffens the ply; ¼″ is flatter to sit on',
+           plyThickness: '¼″ (6 mm) marine ply spans beams a foot apart and bends to the camber; it nests on its own sheets',
+           beamSpacing: 'a foot apart carries ¼″ ply underfoot',
+           coamingLayers: 'two layers of ¼″ bend round the cockpit easier than one ½″',
+           coaming: '2–3″ turns the spray and keeps the deck\'s water out of the boat' },
   },
 };
 
 export const FEATURE_ORDER = ['frames', 'floors', 'floorboards', 'gunwales', 'breasthook', 'quarterKnees', 'thwarts',
-  'buoyancy'];
+  'buoyancy', 'deck'];
 
 /** The feature of a type in a project, with its defaults filled in, or null if off. */
 export function featureParams(project, type) {
@@ -498,5 +536,5 @@ export function buildOutfit(project, planked, settings = {}) {
   if (g) merge(gunwales(hq, g, ctx, ends));
   const th = on('thwarts');
   if (th) merge(thwarts(hq, th, ctx));
-  return { ...all, features, hq };
+  return { ...all, features, hq, ends };
 }

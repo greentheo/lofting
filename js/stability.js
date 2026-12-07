@@ -199,15 +199,17 @@ export function heelCurve(hull, W, g, float, opts = {}) {
   const V = (W * IN3_PER_FT3) / rho;
   const [lo, hi] = span(hull);
   const slope = float?.slope || 0;
+  const flood = opts.flood?.length ? opts.flood : hull.rows.map((r) => r.sheer);
   const at = (deg) => {
     const heel = (deg * Math.PI) / 180;
     const T = solveT((t) => immersed(hull, { T: t, slope, xref: g.x, heel }).V, V, lo, hi);
     if (T == null) return null;
     const B = immersed(hull, { T, slope, xref: g.x, heel });
     const gz = -B.y * Math.cos(heel) + (B.z - g.z) * Math.sin(heel);
-    // Water over the low (starboard) gunwale anywhere along the boat?
+    // Water over the low (starboard) gunwale anywhere along the boat? Or, decked,
+    // over the coaming (opts.flood: the points where water first gets in).
     const s = Math.sin(heel), c = Math.cos(heel);
-    const flooded = hull.rows.some((r) => -r.sheer.y * s + r.sheer.z * c < T + slope * (r.sheer.x - g.x));
+    const flooded = flood.some((q) => -Math.abs(q.y) * s + q.z * c < T + slope * (q.x - g.x));
     return { deg, gz, flooded, T, B: { x: B.x, y: B.y, z: B.z } };
   };
   const step = opts.step || 5, max = opts.max || 90;

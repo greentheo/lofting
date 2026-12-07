@@ -324,6 +324,9 @@ export function buildModel(project, opts = {}) {
   push('risers', 'Risers along each side', ids((p) => p.outfit && p.step === 'risers'));
   push('thwarts', 'Thwarts', ids((p) => p.outfit && p.step === 'thwarts'));
   push('tanks', 'Buoyancy tanks: bulkheads and tops, sealed', ids((p) => p.outfit && p.step === 'tanks'));
+  push('deck-framing', 'Deck beams, carlins and king plank', ids((p) => p.outfit && p.step === 'deck-framing'));
+  push('deck', 'Decks: foredeck halves and side decks', ids((p) => p.outfit && p.step === 'deck'));
+  push('coaming', 'Coaming round the cockpit', ids((p) => p.outfit && p.step === 'coaming'));
   push('floorboards', 'Floorboards, one panel a side', ids((p) => p.outfit && p.step === 'floorboards'));
 
   // ── the traced lines, for the overlay ───────────────────────────────

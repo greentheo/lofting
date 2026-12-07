@@ -16,7 +16,7 @@ import { prepareSections, collectParts, partInstances, partDxf, sheetDxf, partsC
          centrelineDxf, centrelineEntities } from './cadexport.js';
 import { buildLoftSheets, loftSheetDxf } from './loftsheet.js';
 import { assemblyOutlines, explodedLayout } from './assembly.js';
-import { nestPartsShape } from './nesting.js';
+import { nestByStock } from './nesting.js';
 import { buildTable, cellText, toCSV } from './offsets.js';
 import { strongbackTable, stemPostText } from './setup.js';
 import { stockList, feet } from './stock.js';
@@ -61,7 +61,7 @@ export function buildPackage(project, opts = {}) {
   // sections, and does not inherit the mould offset the parts were cut with.
   const hull = prepareSections(project, { ...settings, plankThickness: 0, mirror: false }).sections;
   const loft = buildLoftSheets(project, hull, { ...settings, plankThickness: 0, mirror: 'auto' });
-  const nest = nestPartsShape(partInstances(selected), settings);
+  const nest = nestByStock(partInstances(selected), settings);
 
   const warnings = [...(loft.warnings || []), ...(planking?.warnings || []),
                     ...(partSetup?.warnings || [])];

@@ -15,6 +15,8 @@ import { buildOutfit, featureParams } from './outfit.js';
 import { mouldFrames, mouldFull } from './frames.js';
 import { planFloors, buildFloors } from './floors.js';
 import { planTanks, buildTanks, framesWithTanks } from './buoyancy.js';
+import { buildDeck } from './deck.js';
+import { DEFAULT_PLANK } from './defaults.js';
 import { formatLength, slug } from './units.js';
 import { namePlacement, notePlacements, markPlacements } from './labels.js';
 
@@ -414,12 +416,26 @@ export function collectParts(project, opts = {}) {
       if (fr) leaveIn(part, fr, settings, fp);
     }
   }
+  outfit.hardware = [];
+  const frameXs = frames ? half.filter((s) => frames.frames.has(String(s.station))).map((s) => s.x) : [];
   let tanks = null;
   if (tankPlan) {
-    tanks = buildTanks(project, tankPlan, frames, outfit.hq, settings, planking, timbers);
-    for (const k of ['sheet', 'stock', 'model', 'findings']) outfit[k].push(...tanks[k]);
+    tanks = buildTanks(project, tankPlan, frames, outfit.hq, settings, planking, timbers,
+                       { frameXs, frameThick: fp?.thickness ?? 0.75 });
+    for (const k of ['sheet', 'stock', 'model', 'findings', 'hardware']) outfit[k].push(...tanks[k]);
     parts.push(...tanks.sheet);
     outfit.tanks = tankPlan.tanks;
+  }
+  // The deck over it all: its foredeck stops at the bow tank's bulkhead unless told otherwise.
+  if (outfit.hq && featureParams(project, 'deck')) {
+    const g = featureParams(project, 'gunwales');
+    const dk = buildDeck(project, outfit.hq, settings, {
+      ply: settings.plankThickness > 0 ? settings.plankThickness : DEFAULT_PLANK,
+      stockLength: usableStock(settings).length, ends: outfit.ends, tanks: tankPlan?.tanks || [],
+      stations: half.map((s) => ({ station: s.station, x: s.x })), gunwales: g });
+    for (const k of ['sheet', 'stock', 'model', 'findings']) outfit[k].push(...dk[k]);
+    parts.push(...dk.sheet);
+    outfit.deck = dk.deck;
   }
   if (floorPlan && outfit.hq) {
     const bulkheads = (tankPlan?.tanks || []).filter((t) => t.bulkhead && !t.bulkhead.frame)

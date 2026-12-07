@@ -15,6 +15,8 @@
 import { buildModel } from './buildmodel.js';
 import { centrelineDrift } from './sections.js';
 import { realAround } from './planking.js';
+import { tightestPlanBend, BEND_RATIO } from './outfit.js';
+import { PLY_BEND_RATIO, DECK_DISTORTION, PORT_DECK_CLEAR, PORT_MARGIN, TANK_DECK_CLEAR } from './deck.js';
 
 const fmtIn = (v) => `${v.toFixed(3)}"`;
 
@@ -77,6 +79,8 @@ export function fitCheck(model, opts = {}) {
   checkOutfit(model, say, fmt, tol);
   checkFrames(model, say, fmt, tol);
   checkFloorboards(model, say, fmt, tol);
+  checkDeck(model, say, fmt, tol);
+  checkPorts(model, say, fmt);
 
   const rank = { error: 0, warn: 1, note: 2 };
   return out.sort((a, b) => rank[a.level] - rank[b.level] || b.size - a.size);
@@ -805,6 +809,249 @@ function checkFloorboards(model, say, fmt, tol) {
     } else if (good < 2) {
       say({ check: 'floorboards', level: 'warn', size: 0, title: `${name} rests on ${good} floor${good === 1 ? '' : 's'}`,
         text: 'A slat needs two floors under it at least, or it tips when stood on.', parts: [part.id] });
+    }
+  }
+}
+
+// ─── the deck ────────────────────────────────────────────────────────────
+//
+// The deck is laid out from the hull query's sheer; the planks are developed
+// separately and the gunwales are swept along that sheer by other code. So the
+// deck's outer edge is checked against the sheer plank's own top edge, every
+// beam end against the inwale it butts, and each deck piece's flat shape
+// against where it lies - over two-foot diagonals, the way a builder would
+// find a misfit with a tape. The bends are measured on the parts as placed.
+const DIAG = 24;
+
+/** Points of a deck piece's grid, by row and rung. */
+const gridAt = (part, k, i) => part.target[k * part.grid.m + i];
+const flatAt = (part, k, i) => part.flat[k * part.grid.m + i];
+
+/** Along an edge (sorted by x), the point at x - or null outside it. */
+function edgeAt(pts, x) {
+  if (!pts.length || x < pts[0].x - 1e-6 || x > pts[pts.length - 1].x + 1e-6) return null;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1];
+    if (x >= a.x - 1e-9 && x <= b.x + 1e-9) {
+      const t = b.x - a.x < 1e-12 ? 0 : (x - a.x) / (b.x - a.x);
+      return { x, y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) };
+    }
+  }
+  return null;
+}
+
+/** A point inside a polygon in plan. */
+function inPlan(poly, p) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+function checkDeck(model, say, fmt, tol) {
+  const deck = model.parts.filter((p) => p.feature === 'deck');
+  if (!deck.length) return;
+  const limit = Math.max(tol, 1 / 16);
+  const pieces = deck.filter((p) => p.grid && p.side === 'port');
+
+  // 1. the deck's outer edge on the sheer plank's top edge
+  const panels = model.parts.filter((p) => p.kind === 'panel' && p.side === 'port');
+  const top = Math.max(-1, ...panels.map((p) => p.order));
+  const sheerEdge = panels.filter((p) => p.order === top)
+    .flatMap((p) => p.target.slice(p.rungs, 2 * p.rungs))
+    .sort((a, b) => a.x - b.x);
+  const plankT = panels.find((p) => p.order === top)?.thickness || 0;
+  // Only where the planks are full sections: the end bays fan round the stem.
+  const inner = model.sources?.outfit?.hq?.inner || [];
+  const lo = inner.length ? inner[0].x : -Infinity, hi = inner.length ? inner[inner.length - 1].x : Infinity;
+  for (const part of pieces) {
+    const { rows, m } = part.grid;
+    let worst = { d: 0, at: null, how: '' };
+    for (let i = 0; i < m; i++) {
+      const q = gridAt(part, rows - 1, i);
+      if (q.x < lo || q.x > hi) continue;
+      const e = edgeAt(sheerEdge, q.x);
+      if (!e) continue;
+      const out = Math.abs(q.y) - (Math.abs(e.y) + plankT);   // + overhangs the plank
+      const up = q.z - e.z;
+      const d = Math.hypot(out, up);
+      if (d > worst.d) worst = { d, at: q, how: Math.abs(out) >= Math.abs(up) ? (out > 0 ? 'overhangs' : 'falls short of') : (up > 0 ? 'stands above' : 'sits below') };
+    }
+    if (worst.d > limit) {
+      say({ check: 'deck', level: worst.d > 0.25 ? 'error' : 'warn', size: worst.d,
+        title: `${part.name.replace(/ \(port\)/, '')} ${worst.how} the sheer plank by ${fmt(worst.d)}`,
+        text: 'The deck\'s outer edge should land on the top edge of the sheer plank, flush with its outside. '
+          + 'The deck is laid out from the hull\'s sheer and the planks are developed separately; here they disagree. '
+          + 'Cut the deck a little full and plane it to the planking.',
+        at: worst.at, parts: [part.id] });
+    }
+  }
+
+  // 2. every beam end against the inwale's inner face
+  const inwale = model.parts.find((p) => p.id === 'outfit-inwale-port');
+  const face = inwale ? inwale.rails.map((r) => ({ x: r[3].x, y: r[3].y, z: r[3].z, zb: r[2].z })).sort((a, b) => a.x - b.x) : [];
+  for (const b of deck.filter((p) => p.kind === 'board' && /beam/.test(p.id) && p.side !== 'stbd')) {
+    const end = b.top.reduce((m, q) => (q.y > m.y ? q : m), b.top[0]);
+    const f = edgeAt(face, b.x);
+    if (!f) continue;
+    const zb = edgeAt(face.map((q) => ({ x: q.x, y: 0, z: q.zb })), b.x).z;     // the inwale's bottom there
+    const depth = Math.abs(b.top[0].z - b.target[b.target.length - 1].z);
+    const gap = f.y - end.y;                                   // + short of the inwale, - into it
+    const overlap = Math.min(f.z, end.z) - Math.max(zb, end.z - Math.abs(depth));
+    if (Math.abs(gap) > limit) {
+      say({ check: 'deck', level: Math.abs(gap) > 0.25 ? 'error' : 'warn', size: Math.abs(gap),
+        title: `${b.name.replace(/ \(port\)/, '')} ${gap > 0 ? `stops ${fmt(gap)} short of` : `runs ${fmt(-gap)} into`} the inwale`,
+        text: 'A beam\'s end butts the inwale\'s inner face and is fastened through it. Here the beam, cut from the '
+          + 'deck\'s own layout, does not meet the inwale swept along the sheer.',
+        at: end, parts: [b.id, inwale.id] });
+    } else if (overlap < 0.5) {
+      say({ check: 'deck', level: 'warn', size: 0.5 - overlap,
+        title: `${b.name.replace(/ \(port\)/, '')} barely reaches the inwale`,
+        text: `Its end meets the inwale over ${fmt(Math.max(0, overlap))} of height: too little to fasten through. `
+          + 'Deepen the beam or the inwale.',
+        at: end, parts: [b.id, inwale.id] });
+    }
+  }
+
+  // 3. each deck piece's flat shape against where it lies, over long diagonals
+  for (const part of pieces) {
+    const { rows, m } = part.grid;
+    let worst = { d: 0, at: null };
+    for (let k = 0; k + 1 < rows; k++) for (let k2 = k + 1; k2 < rows; k2++) {
+      for (let i = 0; i < m; i++) {
+        const xi = gridAt(part, k, i).x;
+        let j = i;
+        while (j + 1 < m && gridAt(part, k, j).x - xi < DIAG) j++;
+        if (j === i) continue;
+        for (const [a, b] of [[[k, i], [k2, j]], [[k2, i], [k, j]]]) {
+          const P = gridAt(part, ...a), Q = gridAt(part, ...b), p = flatAt(part, ...a), q = flatAt(part, ...b);
+          const d = Math.abs(Math.hypot(p.u - q.u, p.v - q.v) - Math.hypot(P.x - Q.x, P.y - Q.y, P.z - Q.z));
+          if (d > worst.d) worst = { d, at: P };
+        }
+      }
+    }
+    if (worst.d > DECK_DISTORTION) {
+      say({ check: 'deck', level: worst.d > 0.375 ? 'error' : 'warn', size: worst.d,
+        title: `${part.name.replace(/ \(port\)/, '')} is ${fmt(worst.d)} out over two feet`,
+        text: 'Laid flat, a two-foot diagonal across this piece is not the length it is on the beams: the deck bends '
+          + 'two ways here and the ply will not lie down without forcing. Less camber, or more, shorter pieces.',
+        at: worst.at, parts: [part.id] });
+    }
+  }
+
+  // 4. the bends: carlins (strips of timber) and the coaming (plywood)
+  for (const c of deck.filter((p) => /^outfit-carlin-port/.test(p.id))) {
+    const bend = tightestPlanBend(c.path);
+    if (!Number.isFinite(bend.radius) || bend.radius / c.strip >= BEND_RATIO) continue;
+    const need = Math.ceil(c.width / (bend.radius / BEND_RATIO));
+    say({ check: 'bend', level: 'warn', size: c.strip - bend.radius / BEND_RATIO,
+      title: `The carlins are bent tighter than ${fmt(c.strip)} strips like`,
+      text: `Their tightest bend in plan is a ${fmt(bend.radius)} radius. About ${BEND_RATIO}× the strip thickness is the `
+        + `usual limit for cold-bending; ${need} strips would take it.`,
+      at: bend.at, parts: [c.id, c.id.replace('port', 'stbd')], data: { feature: 'deck', key: 'carlinLayers', value: need } });
+  }
+  for (const c of deck.filter((p) => p.id === 'outfit-coaming-port')) {
+    const bend = tightestPlanBend(c.bottom);
+    if (!Number.isFinite(bend.radius) || bend.radius >= PLY_BEND_RATIO * c.ply) continue;
+    say({ check: 'bend', level: 'warn', size: c.ply - bend.radius / PLY_BEND_RATIO,
+      title: `The coaming bends tighter than ${fmt(c.ply)} ply likes`,
+      text: `Its tightest bend in plan is a ${fmt(bend.radius)} radius. About ${PLY_BEND_RATIO}× the thickness is a rule of `
+        + 'thumb for bending marine ply cold: laminate it from thinner ply, or ease the side deck\'s inner edge.',
+      at: bend.at, parts: [c.id, 'outfit-coaming-stbd'] });
+  }
+
+  // 5. what is under the deck: tank tops below the beams, the breasthook forward of them
+  const beams = deck.filter((p) => p.kind === 'board' && /beam/.test(p.id));
+  const tops = model.parts.filter((p) => /^outfit-tanktop-/.test(p.id));
+  for (const t of tops) {
+    const z = t.target[0].z + (t.thickness || 0);
+    const x0 = Math.min(...t.target.map((q) => q.x)), x1 = Math.max(...t.target.map((q) => q.x));
+    let worst = null;
+    for (const b of beams) {
+      if (b.x < x0 || b.x > x1) continue;
+      const half = t.target.filter((q) => Math.abs(q.x - b.x) < 3).reduce((m, q) => Math.max(m, Math.abs(q.y)), 0);
+      const n = b.target.length / 2;
+      for (const q of b.target.slice(n)) {
+        if (Math.abs(q.y) > half) continue;
+        const gap = q.z - z;
+        if (!worst || gap < worst.gap) worst = { gap, b, at: q };
+      }
+    }
+    if (worst && worst.gap < TANK_DECK_CLEAR) {
+      say({ check: 'deck', level: worst.gap < 0 ? 'error' : 'warn', size: TANK_DECK_CLEAR - worst.gap,
+        title: worst.gap < 0 ? `${t.name} runs ${fmt(-worst.gap)} up into ${worst.b.name.replace(/ \(port\)/, '').toLowerCase()}`
+          : `${t.name} is only ${fmt(worst.gap)} under ${worst.b.name.replace(/ \(port\)/, '').toLowerCase()}`,
+        text: `Keep a tank top ${fmt(TANK_DECK_CLEAR)} under the deck beams: lower the tank (Float tab, or Outfit) or space the beams round it.`,
+        at: worst.at, parts: [t.id, worst.b.id] });
+    }
+  }
+  const hook = model.parts.find((p) => p.id === 'outfit-breasthook');
+  if (hook) {
+    for (const b of beams.filter((p) => p.side !== 'stbd')) {
+      const hit = b.top.find((q) => inPlan(hook.target, { x: b.x, y: q.y }) || inPlan(hook.target, { x: b.x + 0.375, y: q.y }));
+      if (hit) {
+        say({ check: 'deck', level: 'error', size: 1,
+          title: `${b.name} runs into the breasthook`,
+          text: 'The forward beam must stand aft of the breasthook, which carries the deck at the stem. Space the beams less, or shorten the breasthook\'s arms.',
+          at: hit, parts: [b.id, hook.id] });
+      }
+    }
+  }
+}
+
+// ─── ports in the tank tops ───────────────────────────────────────────────
+//
+// A screw-in port needs wood all round it, nothing under it in the way and
+// room above to turn the lid: inside the top with a margin, clear of every
+// frame and bulkhead, and a hand's height under the deck.
+function checkPorts(model, say, fmt) {
+  const tops = model.parts.filter((p) => /^outfit-tanktop-/.test(p.id) && p.port);
+  if (!tops.length) return;
+  const frames = model.parts.filter((p) => p.kind === 'frame' || (p.feature === 'buoyancy' && /bulkhead/.test(p.id)));
+  const over = model.parts.filter((p) => p.feature === 'deck' && p.step !== 'coaming');
+  for (const t of tops) {
+    const P = t.port;
+    // inside the top's outline, with wood round it
+    let edge = Infinity;
+    for (let i = 0; i < t.target.length; i++) {
+      const a = t.target[i], b = t.target[(i + 1) % t.target.length];
+      const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1;
+      const u = Math.max(0, Math.min(1, ((P.x - a.x) * dx + (P.y - a.y) * dy) / L2));
+      edge = Math.min(edge, Math.hypot(P.x - a.x - u * dx, P.y - a.y - u * dy));
+    }
+    if (!inPlan(t.target, P)) edge = -edge;
+    if (edge < P.r + PORT_MARGIN - 1e-6) {
+      say({ check: 'ports', level: edge < P.r ? 'error' : 'warn', size: P.r + PORT_MARGIN - edge,
+        title: `The port in the ${t.name.toLowerCase()} ${edge < P.r ? 'runs off' : 'is too near the edge of'} the top`,
+        text: `A port wants ${fmt(PORT_MARGIN)} of wood all round its hole. Use a smaller port.`, at: P, parts: [t.id] });
+    }
+    // clear of the frames and bulkheads
+    for (const f of frames) {
+      const fx = f.x ?? f.target[0].x, th = (f.thickness || 0.75);
+      const d = Math.abs(fx - P.x) - th / 2 - P.r;
+      if (d < PORT_MARGIN - 1e-6 && f.target.some((q) => Math.abs(q.y) <= P.r + PORT_MARGIN && q.z >= P.z - 1)) {
+        say({ check: 'ports', level: d < 0 ? 'error' : 'warn', size: PORT_MARGIN - d,
+          title: `The port in the ${t.name.toLowerCase()} is ${d < 0 ? 'over' : `${fmt(Math.max(0, d))} from`} ${f.label || f.name}`,
+          text: 'Under the port there must be room for a hand: keep it clear of the frames and bulkheads.', at: P, parts: [t.id, f.id] });
+      }
+    }
+    // a hand's height under the deck and its framing
+    let low = null;
+    for (const d of over) {
+      const pts = d.kind === 'stick' ? d.rails.flat() : d.target;
+      for (const q of pts) {
+        if (Math.hypot(q.x - P.x, q.y - P.y) > P.r + PORT_MARGIN) continue;
+        const gap = q.z - P.z;
+        if (gap > -0.01 && (!low || gap < low.gap)) low = { gap, d, at: q };
+      }
+    }
+    if (low && low.gap < PORT_DECK_CLEAR) {
+      say({ check: 'ports', level: 'warn', size: PORT_DECK_CLEAR - low.gap,
+        title: `Only ${fmt(low.gap)} over the port in the ${t.name.toLowerCase()}`,
+        text: `${low.d.name} is right over it. A screw-in lid wants ${fmt(PORT_DECK_CLEAR)} or more to get a hand on it: lower the tank top, or move the port.`,
+        at: P, parts: [t.id, low.d.id] });
     }
   }
 }

@@ -332,6 +332,8 @@ table.tank-grid td.cell:hover { border-color: var(--accent); }
 .fv-wl { stroke: #8fdcff; stroke-width: 1; }
 .fv-hull { fill: var(--panel-2); stroke: none; }
 .fv-hull-line { fill: none; stroke: var(--ink); stroke-width: 1.2; stroke-linejoin: round; }
+.fv-deck { fill: #c9a26b; stroke: #7a5a2e; stroke-width: 0.8; opacity: 0.9; }
+.fv-coaming { stroke: #7a5a2e; stroke-width: 2.2; stroke-linecap: round; }
 .fv-tank { fill: var(--warn); fill-opacity: .28; stroke: var(--warn); stroke-width: .8; }
 .fv-tank-label { font: 9px -apple-system, sans-serif; fill: var(--warn); }
 .fv-station { stroke: var(--line); stroke-width: .8; }

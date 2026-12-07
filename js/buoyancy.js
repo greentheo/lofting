@@ -19,6 +19,7 @@
 import { featureParams } from './outfit.js';
 import { joggle, planksAt } from './frames.js';
 import { hogAt, cross } from './floors.js';
+import { portPlace, circleMarks } from './deck.js';
 
 const fmtIn = (v) => `${(Math.round(v * 16) / 16).toString()}″`;
 const UP = { x: 0, y: 0, z: 1 };
@@ -117,8 +118,8 @@ export function planTanks(project, half, settings, hq) {
  * The tanks' parts: bulkheads (where no frame stays in) and tops.
  * @param frames  from mouldFrames, or null
  */
-export function buildTanks(project, plan, frames, hq, settings, planking, timbers) {
-  const out = { sheet: [], stock: [], model: [], findings: [...(plan?.findings || [])] };
+export function buildTanks(project, plan, frames, hq, settings, planking, timbers, opts = {}) {
+  const out = { sheet: [], stock: [], model: [], hardware: [], findings: [...(plan?.findings || [])] };
   if (!plan?.tanks.length) return out;
   const { p } = plan;
   const scale = settings.scale || 1;
@@ -185,17 +186,39 @@ export function buildTanks(project, plan, frames, hq, settings, planking, timber
       if (b != null) edge.push({ x, y: b });
     }
     if (edge.length < 2) continue;
-    const port = edge.map((q) => ({ u: q.x - xa, v: q.y }));
-    const stbd = port.slice().reverse().map((q) => ({ u: q.u, v: -q.v }));
-    const flat = [...port, ...stbd].filter((q, i, a) => !i || Math.hypot(q.u - a[i - 1].u, q.v - a[i - 1].v) > 1e-7);
+    const portEdge = edge.map((q) => ({ u: q.x - xa, v: q.y }));
+    const stbd = portEdge.slice().reverse().map((q) => ({ u: q.u, v: -q.v }));
+    const flat = [...portEdge, ...stbd].filter((q, i, a) => !i || Math.hypot(q.u - a[i - 1].u, q.v - a[i - 1].v) > 1e-7);
     const id = `outfit-tanktop-${tank.key}`;
     const width = 2 * Math.max(...edge.map((q) => q.y));
-    out.sheet.push(sheetOf(id, `${tank.name} top`, flat, 'on cleats round the inside of the planking; '
-      + 'an inspection port in it to dry the tank out'));
+    // A screw-in inspection port, to get a hand and a sponge in and dry it out.
+    let port = null;
+    if (p.ports && p.port > 0) {
+      const r = p.port / 2;
+      const at = portPlace(tank, xa, xf, hq, r, (opts.frameXs || []).filter((x) => Math.abs(x - tank.x) > 0.5),
+                           opts.frameThick ?? 0.75);
+      if (at) port = { x: at.x, y: 0, z: tank.top + thick, r };
+      else {
+        out.findings.push({ check: 'buoyancy', level: 'warn', size: p.port,
+          title: `No room for a ${fmtIn(p.port)} port in the ${tank.name.toLowerCase()} top`,
+          text: 'Between its ends and the frames inside it the top is not wide or long enough for the port '
+            + `with ${fmtIn(1)} of wood round it. Use a smaller port, or move the bulkhead.`,
+          at: { x: tank.x, y: 0, z: tank.top }, parts: [id] });
+      }
+    }
+    const topPart = sheetOf(id, `${tank.name} top`, flat, 'on cleats round the inside of the planking'
+      + (port ? `; cut the ${fmtIn(p.port)} hole for the screw-in port in the top layer only, and bed the port's flange in sealant` : ''));
+    if (port) {
+      const minU = Math.min(...flat.map((q) => q.u)), minV = Math.min(...flat.map((q) => q.v));
+      topPart.marks.push(...circleMarks(port.x - xa - minU, -minV, port.r, `${fmtIn(p.port)} port`));
+      out.hardware.push({ name: `Screw-in inspection port, ${fmtIn(p.port)}`, qty: 1,
+        note: `${tank.name.toLowerCase()} top; O-ring sealed, bedded in sealant` });
+    }
+    out.sheet.push(topPart);
     out.model.push({
       id, kind: 'board', outfit: true, feature: 'buoyancy', step: 'tanks', name: `${tank.name} top`, side: null,
       flat, target: flat.map((q) => ({ x: xa + q.u, y: q.v, z: tank.top })),
-      thickness: thick, toward: UP,
+      thickness: thick, toward: UP, port, tankKey: tank.key,
       contacts: edge.slice(1, -1).map((q) => ({ x: q.x, y: q.y, z: tank.top })),
       notes: [`${fmtIn(xf - xa)} × ${fmtIn(width)}`, `${fmtIn(tank.height)} above the keel at ${tank.station}`,
               `${(tank.volume / 1728).toFixed(1)} ft³ ${tank.foam ? 'of foam' : 'of air'}`],

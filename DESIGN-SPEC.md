@@ -8,9 +8,11 @@ the build and weight in the Float tab.
 
 Status: **reviewed 2026-12-04; decisions in section 10, folded in below.** Phase 0 (hydrostatics, the Float tab)
 and phase 1 (gunwales, breasthook, quarter knees, thwarts and risers; the Outfit tab and stock list)
-are built, phase 2 so far (moulds left in as frames, floors and floorboards), and phases 3 and 4
-(buoyancy tanks; the whole boat's weight and centre, trim, heel, swamped and capsized). Steam-bent
-ribs, sawn frames and the rig are waiting. Everything else is a proposal.
+are built, phase 2 so far (moulds left in as frames, floors and floorboards), phases 3 and 4
+(buoyancy tanks; the whole boat's weight and centre, trim, heel, swamped and capsized) and the
+decks (4.8, 2026-12-05). Next, in order: phase 5 (rowing, then the rig), then new hulls starting
+with the glued-lap dinghy and the flat-bottom skiff. Steam-bent ribs and sawn frames are waiting.
+Everything else is a proposal.
 
 ---
 
@@ -207,17 +209,146 @@ thumb, labelled as such in the app.
   on rig. The app works out the centre of lateral resistance from the profile
   and the board. Checked: the hole in the partner against the step, plumb or
   at the rake you set.
-- **Centreboard or daggerboard trunk**: the case logs on the hog, the board
+- **Daggerboard trunk** (decision 10; a centreboard is the option): the case logs on the hog, the board
   shape, the slot through the keel. Checked: the slot against the keel and the
   frames, so it lands between floors.
-- **Rudder, tiller, gudgeons and pintles** on the transom (or sternpost).
+- **Rudder, tiller, gudgeons and pintles** on the transom (or sternpost), the blade
+  **kick-up** (decision 11): pivoting in a cheek-piece stock so it lifts on the beach.
   Rudder area as a share of the lateral plane.
+- **Sail area** (proposed default): from the sail area to displacement
+  ratio, SA / (displacement in ft³)^⅔, at the loaded displacement the Float
+  tab already works out. The default is **about 18**, a moderate figure for a
+  family daysailer; racing dinghies run higher. You can type an area
+  instead.
+- **Checked in the Float tab** (proposed): the wind that heels it to the
+  downflooding angle. The heeling arm is the sail's pressure times the height
+  of its centre of effort above the centre of lateral resistance, falling off
+  as cos²(heel). Set against the righting arm curve, it answers "what gust
+  puts the coaming under", with the crew sitting in and sitting out.
+  Spars, sail and board weigh in at their places, and the mast's weight goes
+  high.
+- **Order inside phase 5** (proposed):
+  1. rowing (oarlocks and oars: small, and it exercises fittings on the
+     inwale);
+  2. spars, step, partner and the sail plan, with the balance rule and the
+     wind-heel check;
+  3. the board case and board;
+  4. the rudder and tiller.
 
 ### 4.7 Small things that still need a place
 
 Skeg, rubbing strips, stem band, painter eye, drain plug, lifting handles.
 These are mostly positions on the hull and lines on the parts list, not
 shapes.
+
+### 4.8 Decks (built 2026-12-05: `deck.js`)
+
+A deck closes the ends and sides of the open boat so a heel or a wave does
+not put water straight in. On the Pooduck the water came over the gunwale at
+25° of heel; with the default side decks and coaming it comes over the
+coaming at about 43°.
+
+**What it makes**
+
+- **Foredeck**: from the stem aft to a deck beam at a station. The default
+  is the bow tank's bulkhead station when there is a bow tank, so the deck
+  closes over the tank and the beam there carries the coaming's front;
+  otherwise **30% of the length** in from the stem. It is **two halves**,
+  centreline to deck edge, meeting over a **king plank** (2½″ wide) let into
+  the beam tops: a crowned deck bends both ways across its full width, and
+  each half bends nearly one way only. The locker between the bow tank top
+  and the deck stays **open aft**, so there is no foredeck hatch.
+- **Side decks**: along each side from the foredeck to the transom (or the
+  aft deck), **5″ wide** from the outside of the planking. Wide enough to sit
+  out on, narrow enough to leave the cockpit open (a rule of thumb for a
+  12–16′ dinghy). Constant width for now; a taper is later.
+- **Aft deck**: off by default on a transom dinghy, whose stern sheets are
+  the seat. On, it runs forward from the transom to a beam at a station (the
+  stern tank's bulkhead by default), in two halves like the foredeck.
+- **Deck beams**: athwartships, every **12″** at most, evenly spaced between
+  the supports (the cockpit beam, the breasthook, the quarter knees), sawn to
+  the camber from lumber deep enough for depth plus crown. Full beams under
+  the foredeck run inwale to inwale; half beams under the side decks run from
+  the inwale's inner face to the carlin's outer face. No beam forward of the
+  breasthook.
+- **Carlins**: fore-and-aft under the side decks' inner edge, ¾ × 1½″ in two
+  laminated strips by default, from the quarter knees to the cockpit beam.
+- **Coaming**: plumb ply against the carlins' inner faces, **2½″ above the
+  deck**, from the carlin's bottom up; and a front piece against the cockpit
+  beam, its top following the camber. A plumb strip flattens exactly (along
+  its length in plan, and straight up), so it needs no development; sides
+  longer than the sheet are cut at a beam and butt-blocked.
+- **Deck plywood**: **¼″ (6 mm)** by default, its own stock (Theo,
+  2026-12-07: the plank ply, ½″ on the Pooduck, made the deck 43 lb). It
+  nests on its own sheets, labelled with the stock, unless it is the plank
+  ply. Layers can be laminated for thickness; the coaming is two layers of
+  it. Glued and screwed to the beams, carlins and inwales; the inwale tops
+  are bevelled to the camber.
+- **Ports**: a **6″ screw-in inspection port** (a bought fitting, O-ring
+  sealed) in each tank top, so a tank can be opened and dried and still
+  counts as buoyancy. It is placed on the centreline in the longest clear
+  stretch of the top, marked on the cut part as a circle, and listed under
+  Hardware in the stock list.
+
+**The shape: curved plywood (rule 6)**
+
+The deck surface is the top of the beams:
+`z = zs(x) + crown(x) · (1 − (y/Y(x))²)`, with zs the sheer (the inwale's
+top), Y the half-breadth at the outside of the planking, and the crown
+**⅜″ per foot** of the deck's full width (a common rule of thumb).
+
+Each piece is unrolled row by row (`developRows`): rows along the boat at
+fractions of the width (four rows on a half deck, three on a side deck),
+rungs across it at every beam and every ~3″ between. Every row and rung
+length is kept, and one diagonal of each cell; the other diagonal is the
+error. That is the planks' development generalised from two edges to
+several, so the width across a cambered half deck is its girth, not the
+chord. Pieces longer than the sheet are cut at a beam, so every butt lands
+on one. The Pooduck's foredeck halves come out with 0.016″ distortion.
+
+**What you set** (Outfit tab): foredeck, side decks and aft deck on or off;
+foredeck back to (station, or automatic) and aft deck forward to; side deck
+width; camber per foot; deck ply layers; beam spacing, depth and thickness;
+carlin size and strips; king plank width; coaming height and ply layers;
+and on the tanks, ports on or off and their size.
+
+**Checked against** (rule 4: each by something made by different code;
+`checkDeck` and `checkPorts` in fitcheck.js, each with a test that breaks
+the part and expects it caught):
+1. **The deck edge lies on the sheer plank**: each deck piece's outer row
+   against the top edge of the sheer plank as developed, plus the plank's
+   thickness.
+2. **Every beam end meets the inwale**: against the inner face of the inwale
+   as swept along the sheer, with at least ½″ of overlap in height to fasten
+   through.
+3. **The deck lies flat**: the cut shape against the piece on the beams,
+   over two-foot diagonals between every pair of rows. Warn at ⅛″.
+4. **The carlins and coaming bend**: the carlins by the inwales' rule (about
+   50× the strip thickness), the coaming by a plywood rule of thumb (about
+   100× its thickness).
+5. **What is under the deck clears it**: every tank top ½″ under the beams
+   above it (the tank search keeps its heights there too), and no beam into
+   the breasthook. The mast partner joins this in phase 5.
+6. **Ports**: wood all round the hole (1″), clear of frames and bulkheads,
+   and 2″ under the deck and its framing to turn the lid.
+
+**Float.** The deck, beams, carlins and coaming weigh in like every other
+part (a new line in the weight table). The downflooding angle is where the
+water first reaches the coaming top (or the deck's inner edge with no
+coaming), the front coaming, or the transom's top between the carlins,
+where the cockpit is open aft. The side view draws the foredeck's crown and
+the coaming; the view from astern draws the deck in that section and marks
+the coaming where the water comes in.
+
+**Build order**: after the tanks (sealed, ports fitted, before they are
+decked over), before the floorboards:
+1. deck framing: beams, carlins, king plank;
+2. deck panels, glued and screwed;
+3. coaming.
+
+**Later, on the same work**: tapered side decks; a cuddy or cabin, its sides
+on the carlins and its cambered top the same development as the deck. Not
+specced until there is a hull big enough to want one (section 8).
 
 ## 5. Two kinds of parts: sheet and stick
 
@@ -367,8 +498,9 @@ existing nest unchanged.
 | 2 | Frames: **moulds left in** with joggles and marked cut-out lines first (**built**); floors and floorboards (**built**); then sawn frames; steam-bent ribs deferred | joggles match the laps by check; cut-out lines on every mould (**done**); floorboards sit on the floors by check (**done**) |
 | 3 | Buoyancy tanks / foam; swamped and capsized cases in Float | **built**: swamped with crew: bailable freeboard, near level; capsized: does not sink - both checked in the Float tab |
 | 4 | Weights and centres from every feature; trim and GM | **built**: the Float tab shows the whole boat, trimmed and heeled, not the bare hull |
-| 5 | Rig (removable gaff, or gaff ketch: step, partner, spars, board trunk, rudder) with CE/CLR balance; rowing (oarlocks, oars) | mast position comes out of the balance rule, its hole lines up, and every spar stows inside the boat |
-| 6 | Derive from a parent; archetypes A–E (section 8); sternpost for double-enders | a færing-type double-ender lofted, planked and built |
+| 4½ | **Decks** (4.8): foredeck, side decks, aft deck, beams, carlins, coaming; ports in the tank tops; the first curved plywood, developed and checked like the planks | **built**: the deck lies flat and bends by check, every beam meets the inwales, and the Float tab floods over the coaming (Pooduck: 25° → about 43°) |
+| 5 | Rowing (oarlocks, oars), then the rig (removable gaff, or gaff ketch: step, partner, spars, board trunk, rudder) with CE/CLR balance and the wind-heel check | mast position comes out of the balance rule, its hole lines up, every spar stows inside the boat, and the Float tab names the gust that puts the coaming under |
+| 6 | New hulls, starting with **B** (derive a glued-lap dinghy from the Pooduck: stretch length, beam and depth) and **A** (the flat-bottom skiff, and the dory with it); then C–E (section 8) | a stretched Pooduck and a flat-bottom skiff each lofted, planked, outfitted and floated end to end |
 
 ## 10. Questions for Theo (answered 2026-12-04)
 
@@ -389,3 +521,22 @@ existing nest unchanged.
 6. **"The big square sail" with a boom**: is that a balanced lug, a square
    sail or a gaff? - **Gaff** (answered 2026-12-04). The default is a single
    gaff main, with a gaff ketch as the option (4.6).
+
+**For the deck and phase 5 (answered 2026-12-05):** defaults throughout (7, 8), small airtight
+screw-in ports (9), a **daggerboard** (10), a **kick-up rudder** (11), sail area from the rule (12).
+
+7. **Side decks and coaming on the Pooduck**: 5″ side decks with a 2½″
+   coaming, foredeck back to the bow tank, and no aft deck. Right, or do you
+   want the stern sheets decked too?
+8. **Deck camber**: ⅜″ per foot of beam is the default. A flatter deck is
+   easier to bend ply onto; a rounder one sheds water better and looks
+   more traditional. Any preference?
+9. **Tank access**: screw-in inspection ports (stay airtight, small opening)
+   or larger gasketed hatches (easier to stow things, harder to keep sealed)?
+   - **Screw-in ports.**
+10. **Board**: a daggerboard (simplest to build, has to be pulled up before
+    the beach) or a pivoting centreboard (kicks up when it touches bottom,
+    more work and a longer case)? - **Daggerboard.**
+11. **Rudder**: fixed, or a kick-up blade for beaching? - **Kick-up.**
+12. **Sail area**: let it come from the sail-area rule (about 18), or do you
+    have a number in mind? - **From the rule.**

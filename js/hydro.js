@@ -335,7 +335,9 @@ export function hydroReport(project, settings = {}, opts = {}) {
   const trimLoaded = floatTrimmed(H, hull + crew, all, { water });
   let heel = null;
   if (trimLoaded && !trimLoaded.sinks) {
-    const hc = heelCurve(H, hull + crew, all, trimLoaded, { water, step: 5, max: 90 });
+    // Decked, the water gets in over the coaming (or the deck's inner edge), not the gunwale.
+    const flood = outfit?.deck?.flood;
+    const hc = heelCurve(H, hull + crew, all, trimLoaded, { water, step: 5, max: 90, flood });
     const reach = sheerY(sections, crewAt.x);
     // The crew moving over: a foot to one side, and right out to the gunwale.
     const shift = (d) => ({ lb: crew, d, deg: heelUnder(hc, hull + crew, crew, d) });
@@ -376,6 +378,8 @@ export function hydroReport(project, settings = {}, opts = {}) {
                                foam: t.foam, lift: (t.volume / 1728) * WATER[water] })),
     swamped: sw ? { ...sw, margin: BAIL_MARGIN, need, needFt3: need / WATER[water] } : null,
     capsized: cap, scaleW,
+    deck: outfit?.deck ? { at: outfit.deck.at, xf: outfit.deck.xf, xa: outfit.deck.xa, aft: !!outfit.deck.p.aft,
+                           side: outfit.deck.side, coaming: outfit.deck.p.coaming } : null,
     // The water planes, for the Build view.
     waterlines: {
       light: plane(trimLight), loaded: plane(trimLoaded),
