@@ -71,6 +71,22 @@
     </div>
 
     <div class="tab" data-tab="setup" hidden>
+      <h4>Start from a hull type</h4>
+      <p class="note">No plan to trace? Start from one of these, drawn from the app's own numbers
+        (not from anyone's plan): lines laid out as if traced, then lofted, planked, outfitted and
+        floated like any other. Stretch it on the Scale tab to taste.</p>
+      <div class="group">
+        <div class="field row">
+          <label><span>Type</span><select id="in-arch-type">
+            <option value="skiff">Flat-bottom skiff: wide bottom, steady</option>
+            <option value="dory">Dory: narrow bottom, flared sides, lively</option>
+          </select></label>
+          <label><span>Length, ft</span><input type="number" id="in-arch-length" min="8" max="20" step="0.5" value="14"></label>
+        </div>
+        <div class="note" id="arch-info">It replaces the open project; that one is saved to a file first.</div>
+        <button class="btn primary" id="btn-arch">Start this hull</button>
+      </div>
+
       <div class="group">
         <label class="field"><span>Project name</span>
           <input type="text" id="in-name" placeholder="Untitled plan"></label>
@@ -338,21 +354,6 @@
         <button class="btn primary" id="btn-derive">Make the new hull</button>
       </div>
 
-      <h4>Start from a hull type</h4>
-      <p class="note">No plan to trace? Start from one of these, drawn from the app's own numbers
-        (not from anyone's plan): lines laid out as if traced, then lofted, planked, outfitted and
-        floated like any other. Stretch it above to taste.</p>
-      <div class="group">
-        <div class="field row">
-          <label><span>Type</span><select id="in-arch-type">
-            <option value="skiff">Flat-bottom skiff: wide bottom, steady</option>
-            <option value="dory">Dory: narrow bottom, flared sides, lively</option>
-          </select></label>
-          <label><span>Length, ft</span><input type="number" id="in-arch-length" min="8" max="20" step="0.5" value="14"></label>
-        </div>
-        <div class="note" id="arch-info">It replaces the open project; that one is saved to a file first.</div>
-        <button class="btn primary" id="btn-arch">Start this hull</button>
-      </div>
     </div>
 
     <!-- ── Outfit ────────────────────────────────────────────────────── -->

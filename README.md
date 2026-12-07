@@ -1091,7 +1091,7 @@ where to cut measures against it.
 
 ### Start from a hull type
 
-No plan to trace? The Scale tab starts one from the app's own numbers (never
+No plan to trace? The Setup tab starts one from the app's own numbers (never
 from anyone's plan): the lines are laid on the views as if traced, then
 lofted, planked, outfitted and floated like any other, and can be stretched.
 
