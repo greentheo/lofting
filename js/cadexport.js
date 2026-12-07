@@ -16,6 +16,10 @@ import { mouldFrames, mouldFull } from './frames.js';
 import { planFloors, buildFloors } from './floors.js';
 import { planTanks, buildTanks, framesWithTanks } from './buoyancy.js';
 import { buildDeck } from './deck.js';
+import { buildRowing } from './rowing.js';
+import { buildRig, lateralPlane, planBoard, buildFoils, areaFor } from './rig.js';
+import { hogAt } from './floors.js';
+import { hullWeight, hullSections, floatAt } from './hydro.js';
 import { DEFAULT_PLANK } from './defaults.js';
 import { formatLength, slug } from './units.js';
 import { namePlacement, notePlacements, markPlacements } from './labels.js';
@@ -384,6 +388,22 @@ export function collectParts(project, opts = {}) {
       strake: panel.strake, piece: panel.piece, of: panel.of, order: panel.order,
     });
   }
+  // A bottom flat across (no deadrise) is one panel, not two halves: the
+  // halves meet on the centreline in one plane, and their centreline edge
+  // develops dead straight, so each half mirrored about it is the whole bottom.
+  if (planking && (settings.bottomStrakes ?? 1) === 1
+      && flatBottom(prepareSections(project, { ...settings, plankThickness: 0, mirror: false }).sections)) {
+    const sheetW = Math.min(settings.sheetWidth ?? 48, settings.sheetLength ?? 96);
+    for (const part of parts) {
+      if (part.kind !== 'panel' || !/^bottom(-[A-Z])?$/.test(part.strake === 'bottom' ? part.name.replace(/^Panel /, '') : '')) continue;
+      const whole = acrossCentreline(part.outline);
+      if (!whole || whole.width > sheetW - 0.5) continue;
+      Object.assign(part, { outline: whole.outline, width: whole.width, length: whole.length, qty: 1, whole: true,
+        marks: [...part.marks, ...part.marks.map((m) => ({ ...m, a: whole.reflect(m.a), b: whole.reflect(m.b) }))]
+          .map((m) => ({ ...m, a: whole.place(m.a), b: whole.place(m.b) })),
+        note: `${part.note}; one piece across the centreline (the bottom is flat across), cut once` });
+    }
+  }
   // Planks are collected keel upward, which is the order they are hung in.
   let rank = 0;
   const seen = new Map();
@@ -436,6 +456,61 @@ export function collectParts(project, opts = {}) {
     for (const k of ['sheet', 'stock', 'model', 'findings']) outfit[k].push(...dk[k]);
     parts.push(...dk.sheet);
     outfit.deck = dk.deck;
+  }
+  // Oarlocks over the gunwale (or the deck), aft of the rowing thwart.
+  if (outfit.hq && featureParams(project, 'rowing')) {
+    const rw = buildRowing(project, { hq: outfit.hq, thwarts: outfit.model.filter((q) => q.feature === 'thwarts'),
+                                      gunwales: featureParams(project, 'gunwales'), deck: outfit.deck });
+    for (const k of ['stock', 'model', 'findings', 'hardware']) outfit[k].push(...rw[k]);
+    outfit.rowing = rw.rowing;
+  }
+  // The rig, sized against the boat as built without it, loaded with its crew
+  // and floated level (a second pass through the model, rig left out).
+  const rigP = outfit.hq && !settings.noRig ? featureParams(project, 'rig') : null;
+  if (rigP) {
+    const lessRig = { ...settings, noRig: true };
+    const weight = hullWeight(project, lessRig);
+    const W = weight.total + Math.max(0, rigP.crew || 0);
+    const hs = hullSections(project, lessRig);
+    const f = floatAt(hs, W);
+    const design = f && !f.swamped ? { W, hull: weight.total, crew: rigP.crew, T: f.T, Lwl: f.Lwl, clr: lateralPlane(hs, f.T) } : null;
+    // The daggerboard first, between the floors and frames: the mast balances the hull and board together.
+    let board = null;
+    if (design && Number.isFinite(design.clr?.x)) {
+      const half = (fp?.thickness ?? 0.75) / 2 + 0.25;
+      const obstacles = [...(floorPlan?.floors || []).map((q) => q.x), ...frameXs,
+                         ...(tankPlan?.tanks || []).filter((t) => t.bulkhead).map((t) => t.x)]
+        .filter(Number.isFinite).map((x) => ({ x0: x - half, x1: x + half }));
+      const pb = planBoard({ p: rigP, area: rigP.area > 0 ? rigP.area : areaFor(rigP.sad, W), design, sections: hs, obstacles });
+      board = pb.board;
+      design.clr = pb.clr;
+    }
+    if (!design || !Number.isFinite(design.clr?.x)) {
+      outfit.findings.push({ check: 'rig', level: 'warn', size: 0, title: 'No rig: the boat does not float loaded',
+        text: 'The sail is sized from the boat loaded and floating. Check the Float tab.', parts: [] });
+    } else {
+      const rg = buildRig(project, { hq: outfit.hq, timbers, thwarts: outfit.model.filter((q) => q.feature === 'thwarts'),
+                                     gunwales: featureParams(project, 'gunwales'), deck: outfit.deck, design,
+                                     stowLength: outfit.hq.xMax - outfit.hq.xMin - 2 });
+      if (rg.remove?.length) {
+        const gone = new Set(rg.remove);
+        outfit.model = outfit.model.filter((q) => !gone.has(q.id));
+        outfit.stock = outfit.stock.filter((q) => !gone.has(q.part));
+        if (outfit.deck) outfit.deck.beams = outfit.deck.beams.filter((b) => !gone.has(b.id));
+      }
+      for (const k of ['stock', 'model', 'findings', 'hardware']) outfit[k].push(...rg[k]);
+      outfit.rig = rg.rig;
+      if (rg.rig) {
+        const fo = buildFoils({ p: rigP, board, design, hq: outfit.hq, sections: hs, area: rg.rig.area,
+                                thwarts: outfit.model.filter((q) => q.feature === 'thwarts' && q.kind === 'board' && q.target?.length),
+                                ply: settings.plankThickness > 0 ? settings.plankThickness : DEFAULT_PLANK,
+                                hog: (x) => hogAt(timbers, x) ?? outfit.hq.keelAt(x) });
+        for (const k of ['stock', 'model', 'findings', 'hardware']) outfit[k].push(...fo[k]);
+        outfit.sheet.push(...fo.sheet);
+        parts.push(...fo.sheet);
+        outfit.rig.board = board;
+      }
+    }
   }
   if (floorPlan && outfit.hq) {
     const bulkheads = (tankPlan?.tanks || []).filter((t) => t.bulkhead && !t.bulkhead.frame)
@@ -568,4 +643,69 @@ export function sectionsCsv(prepared, unitMode, scale) {
     });
   }
   return rows.map((r) => r.join(',')).join('\n');
+}
+
+/** Is the hull flat across the bottom: centreline to chine level at every station? */
+export function flatBottom(sections, maxDeg = 2) {
+  const inner = sections.filter((q) => q.station !== 'TRANSOM' && q.station !== 'STEM' && q.points.length >= 3);
+  if (inner.length < 2) return false;
+  return inner.every((q) => {
+    const c = q.points[0], k = q.points.find((p) => p.knuckle);
+    if (!k || Math.abs(c.y) > 0.05 || !(k.y > 1)) return false;
+    return (Math.atan2(Math.abs(k.z - c.z), k.y) * 180) / Math.PI < maxDeg;
+  });
+}
+
+/**
+ * A half panel's outline mirrored about its straight centreline edge: the
+ * longest run of the outline that lies on one straight line.
+ */
+export function acrossCentreline(outline, tol = 0.02) {
+  const n = outline.length;
+  if (n < 4) return null;
+  // The longest straight run, walking the loop from each point.
+  let best = null;
+  for (let i = 0; i < n; i++) {
+    let j = i + 1;
+    const a = outline[i];
+    for (; j < i + n; j++) {
+      const b = outline[j % n];
+      const L = Math.hypot(b.u - a.u, b.v - a.v);
+      if (L < 1e-9) continue;
+      let ok = true;
+      for (let k = i + 1; k < j; k++) {
+        const q = outline[k % n];
+        if (Math.abs((b.u - a.u) * (q.v - a.v) - (b.v - a.v) * (q.u - a.u)) / L > tol) { ok = false; break; }
+      }
+      if (!ok) break;
+    }
+    const end = j - 1;
+    const b = outline[end % n];
+    const len = Math.hypot(b.u - a.u, b.v - a.v);
+    if (end > i && (!best || len > best.len)) best = { i, j: end, len };
+  }
+  const us = outline.map((q) => q.u);
+  if (!best || best.len < 0.75 * (Math.max(...us) - Math.min(...us))) return null;
+  const A = outline[best.i], B = outline[best.j % n];
+  const dx = B.u - A.u, dy = B.v - A.v, L2 = dx * dx + dy * dy;
+  const reflect = (q) => {
+    const t = ((q.u - A.u) * dx + (q.v - A.v) * dy) / L2;
+    const fu = A.u + t * dx, fv = A.v + t * dy;
+    return { u: 2 * fu - q.u, v: 2 * fv - q.v };
+  };
+  // The rest of the loop, from the run's far end round to its near end, then its mirror back.
+  const rest = [];
+  for (let k = best.j; k <= best.i + n; k++) rest.push(outline[k % n]);
+  const mirrored = rest.slice(1, -1).reverse().map(reflect);
+  const loop = [...rest, ...mirrored];
+  // Laid square: the centreline along u, from zero.
+  const ang = Math.atan2(dy, dx), c = Math.cos(-ang), s = Math.sin(-ang);
+  const rot = (q) => ({ u: q.u * c - q.v * s, v: q.u * s + q.v * c });
+  const r = loop.map(rot);
+  const minU = Math.min(...r.map((q) => q.u)), minV = Math.min(...r.map((q) => q.v));
+  const place = (q) => { const p = rot(q); return { u: p.u - minU, v: p.v - minV }; };
+  const out = loop.map(place);
+  const ou = out.map((q) => q.u), ov = out.map((q) => q.v);
+  return { outline: out, length: Math.max(...ou), width: Math.max(...ov), reflect, place,
+           line: { a: place(A), b: place(B) } };
 }

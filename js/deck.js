@@ -315,7 +315,7 @@ export function buildDeck(project, hq, settings, ctx) {
     const Yi = S.Y(b.x) - hq.plank - inwaleW;
     if (!(Yi > 1)) return;
     const r = beamPart(b, -Yi, Yi, `outfit-deck-beam-${i}`, `Deck beam ${i + 1} (${b.where})`);
-    out.stock.push({ name: `Deck beam ${i + 1}`, t: p.beamThick, w: p.beamDepth + r.rise, length: r.len + 1, qty: 1,
+    out.stock.push({ name: `Deck beam ${i + 1}`, part: `outfit-deck-beam-${i}`, t: p.beamThick, w: p.beamDepth + r.rise, length: r.len + 1, qty: 1,
       group: 'deck', note: `${b.where}${b.edge ? ', at the cockpit' : ''}; sawn to the camber from ${fmtIn(p.beamDepth + r.rise)} stock` });
   });
   let narrow = null;

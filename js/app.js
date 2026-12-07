@@ -1,6 +1,8 @@
 // UI wiring: tools, calibration flow, station editing, tracing, table, persistence.
 
 import { Project, Curve, VIEW_TYPES, CURVE_PRESETS } from './model.js';
+import { deriveHull } from './derive.js';
+import { ARCHETYPES } from './archetypes.js';
 import { Viewport, render, hitTestHandles } from './view.js';
 import { loadImageFile, loadImageUrl, buildInkMask, snapToInk, refinePerpendicular, fitAxisToInk, onInk, maskToCanvas } from './imaging.js';
 import { parseLength, formatLength, parseSpacingChain, UNIT_MODES } from './units.js';
@@ -1935,6 +1937,41 @@ function drawSweepChart(cv, rows) {
 $('#btn-save').addEventListener('click', () =>
   download(`${slug(S.project.name)}.lofting.json`, JSON.stringify(S.project.toJSON()), 'application/json'));
 
+// A new hull stretched from this one (derive.js): the parent goes to a file first.
+$('#btn-derive').addEventListener('click', async () => {
+  const f = { length: Number($('#in-derive-length').value), beam: Number($('#in-derive-beam').value),
+              depth: Number($('#in-derive-depth').value) };
+  if (![f.length, f.beam, f.depth].every((v) => v >= 0.5 && v <= 2)) {
+    $('#derive-info').textContent = 'Each factor between 0.5 and 2.';
+    return;
+  }
+  if ([f.length, f.beam, f.depth].every((v) => Math.abs(v - 1) < 1e-9)) {
+    $('#derive-info').textContent = 'All three are 1: that is this hull.';
+    return;
+  }
+  if (!confirm('Make the new hull? It replaces the open project. This one is saved to a file first.')) return;
+  const parent = S.project.toJSON();
+  download(`${slug(S.project.name)}.lofting.json`, JSON.stringify(parent), 'application/json');
+  await adoptProject(deriveHull(parent, f));
+  S._parts = [];
+  showTab('guide');
+});
+
+// A hull from the app's own numbers (archetypes.js), its lines scaled to the length asked for.
+$('#btn-arch').addEventListener('click', async () => {
+  const type = $('#in-arch-type').value, ft = Number($('#in-arch-length').value);
+  const a = ARCHETYPES[type];
+  if (!a || !(ft >= a.feet[0] && ft <= a.feet[1])) { $('#arch-info').textContent = `A ${a?.name.toLowerCase()} from ${a?.feet[0]} to ${a?.feet[1]} feet.`; return; }
+  if (!confirm(`Start a ${ft}′ ${a.name.toLowerCase()}? It replaces the open project. This one is saved to a file first.`)) return;
+  if (S.project.curves.length) download(`${slug(S.project.name)}.lofting.json`, JSON.stringify(S.project.toJSON()), 'application/json');
+  // Shorter or longer, the beam and depth go as the square root: a 10′ skiff is not a scaled-down 14′ one.
+  const data = a.make({}, ft).toJSON();
+  data.name = `${a.name}, ${ft}′`;
+  await adoptProject(data);
+  S._parts = [];
+  showTab('guide');
+});
+
 $('#file-project').addEventListener('change', (e) => {
   const f = e.target.files[0];
   if (f) loadProjectFile(f);
@@ -2153,7 +2190,17 @@ function renderOutfit() {
           card.append(el('label', { class: 'check' }, input, ` ${fld.label}`));
           continue;
         }
-        if (fld.kind === 'int') {
+        if (fld.kind === 'number') {
+          // A plain number; a blank one, where allowed, means "work it out".
+          input = el('input', { type: 'text', value: Number.isFinite(v) ? String(Math.round(v * 1000) / 1000) : '',
+            placeholder: fld.blank ? 'automatic' : '',
+            onchange: (e) => {
+              const t = e.target.value.trim(), n = Number(t);
+              if (!t && fld.blank) setFeature(type, (f) => { f.params[fld.key] = null; });
+              else if (t && Number.isFinite(n) && n >= 0) setFeature(type, (f) => { f.params[fld.key] = n; });
+              else e.target.value = Number.isFinite(v) ? String(v) : '';
+            } });
+        } else if (fld.kind === 'int') {
           input = el('input', { type: 'number', min: fld.min, max: fld.max, value: v,
             onchange: (e) => setFeature(type, (f) => {
               f.params[fld.key] = Math.max(fld.min, Math.min(fld.max, Math.round(Number(e.target.value)) || fld.min));
@@ -2267,6 +2314,41 @@ function renderOutfit() {
             + 'the length in from the stem with no tank), so the beam there carries the tank top\'s end and the coaming\'s '
             + 'front. The deck is cut from its own ply (¼″ by default, on its own sheets); long side decks are cut in '
             + 'pieces that butt on a beam. Tanks under the deck are kept below its beams.' }));
+      }
+      if (type === 'rowing') {
+        const seats = featureEntry('thwarts')?.params?.seats || FEATURES.thwarts.defaults().seats;
+        const sel = el('select', { onchange: (e) => setFeature(type, (f) => { f.params.seat = Number(e.target.value); }) },
+          ...seats.map((q, i) => el('option', { value: String(i), text: q.name || `Thwart ${i + 1}` })));
+        sel.value = String(Math.min(seats.length - 1, params.seat | 0));
+        card.append(el('div', { class: 'field row seat-row' }, el('label', {}, el('span', { text: 'Row from' }), sel)));
+        let rw = null;
+        try { rw = collectParts(S.project, cadOptions()).outfit?.rowing; } catch { /* not ready */ }
+        if (rw) {
+          card.append(el('p', { class: 'note', text: `Oarlocks ${small(rw.spread)} apart (pin to pin), `
+            + `${small(rw.throat)} above the seat on ${small(rw.padH)} pads${rw.decked ? ' on the side deck' : ''}. `
+            + `By the 7/25 rule the oars want to be ${feet(rw.rule.length)} (${small(rw.rule.length)}); `
+            + `${params.make ? 'made' : 'bought'} at ${feet(rw.oar.length)}, the leather goes ${small(rw.oar.inboard)} from the handle.` }));
+        }
+      }
+      if (type === 'rig') {
+        const pos = el('input', { type: 'text', placeholder: 'automatic: from the balance',
+          value: Number.isFinite(params.mastX) ? formatLength(params.mastX - stn0, unit) : '',
+          onchange: (e) => {
+            const n = parseLength(e.target.value);
+            setFeature(type, (f) => { f.params.mastX = e.target.value.trim() && Number.isFinite(n) ? stn0 + n : null; });
+          } });
+        card.append(el('label', { class: 'field' }, el('span', { text: `Mast from ${stn0Name} (blank: where the sail balances)` }), pos));
+        let rg = null;
+        try { rg = collectParts(S.project, cadOptions()).outfit?.rig; } catch { /* not ready */ }
+        if (rg) {
+          card.append(el('p', { class: 'note', text: `${Math.round(rg.area)} ft² gaff main (SA/D ${rg.sad.toFixed(1)} on `
+            + `${Math.round(rg.design.W)} lb loaded; the rule gives ${Math.round(rg.rule)} ft²). Mast ${small(rg.mastL)}, `
+            + `${small(rg.D)} at the partner, ${formatLength(rg.mastX - stn0, unit)} from ${stn0Name}`
+            + `${Number.isFinite(params.mastX) ? ` (the balance puts it at ${formatLength(rg.autoX - stn0, unit)})` : ''}; `
+            + `boom ${small(rg.B + rg.r)}, gaff ${small(rg.gaff + rg.r)}. The sail's centre leads the hull's by `
+            + `${small(rg.lead)}, ${(100 * rg.leadFrac).toFixed(0)}% of the waterline. Through ${rg.partner.kind === 'thwart' ? rg.partner.name.toLowerCase() : 'its own partner'}. `
+            + 'Check the Float tab for the wind it stands up to.' }));
+        }
       }
       if (type === 'thwarts') {
         const seats = params.seats || [];
@@ -2530,6 +2612,21 @@ function renderFloat() {
           : `it heels ${deg(sh.deg)}.`)));
     }
     host.append(list);
+    if (hv.wind) {
+      // Under sail: the wind that puts the water in, with the sheet held in.
+      const w = hv.wind, kt = (v) => `${Math.round(v)} knots`;
+      host.append(el('h4', { text: 'Under sail' }));
+      const wl = el('ul', { class: 'checks' });
+      const row = (ok, text) => wl.append(el('li', { class: ok ? 'ok' : 'warn' }, el('span', { class: 'mark', text: ok ? '✓' : '⚠' }), ` ${text}`));
+      row(w.toFlood.middle >= 10, `Crew in the middle, sheet held in: a steady ${kt(w.toFlood.middle)} of wind puts the water in.`);
+      row(w.toFlood.out >= 15, `Crew sitting out on the high side: ${kt(w.toFlood.out)}.`);
+      host.append(wl);
+      host.append(el('p', { class: 'note', text: `${Math.round(w.area)} ft² of sail (SA/D ${w.sad.toFixed(1)}), its centre `
+        + `${L(w.arm)} above the hull's centre of lateral resistance. With the crew in the middle it heels `
+        + w.at.map((q) => `${q.deg == null ? 'past the water' : deg(q.deg)} in ${q.kt}`).join(', ') + ' knots. '
+        + 'The wind on the sail is ½ρV²·1.2 on its area, beam on, falling off with the heel (a usual estimate); gusts are '
+        + 'more, and easing the sheet spills it. Under about 10 knots crew-in, reef early or carry less sail.' }));
+    }
     const heel = heelCard(r, L, lb, deg);
     host.append(el('p', { class: 'note', text: 'How it works, in two pictures. Heel the boat and two forces act on it: '
       + 'its weight pulls straight down through G, the centre of gravity of the boat and everyone in it, and the water '

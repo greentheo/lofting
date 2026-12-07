@@ -168,10 +168,49 @@ export const FEATURES = {
            coamingLayers: 'two layers of ¼″ bend round the cockpit easier than one ½″',
            coaming: '2–3″ turns the spray and keeps the deck\'s water out of the boat' },
   },
+  rowing: {
+    name: 'Oarlocks and oars',
+    note: 'Oarlock sockets in hardwood pads on the gunwale (or the side deck), aft of the rowing thwart, '
+      + 'and the oars to suit the spread between them - by the old rule that the inboard is about 7/25 of '
+      + 'the oar. The pad is as deep as it takes to bring the oarlock to a comfortable height over the seat.',
+    defaults: () => ({ seat: 0, aft: 12, padLen: 8, padH: null, throat: 7, overlap: 2, make: false }),
+    fields: [
+      { key: 'aft', label: 'Oarlock aft of the thwart\'s aft edge', kind: 'length' },
+      { key: 'throat', label: 'Oarlock above the seat', kind: 'length' },
+      { key: 'padLen', label: 'Pad length', kind: 'length' },
+      { key: 'overlap', label: 'Oar handles overlap by', kind: 'length' },
+      { key: 'make', label: 'Make the oars (2×4 blanks) instead of buying them', kind: 'bool' },
+    ],
+    why: { aft: '9–12″ is usual: a forearm behind the seat',
+           throat: 'about 7″ (6–9″ works) clears the knees on the recovery and keeps the blade buried',
+           overlap: 'an inch or two, so one hand passes over the other' },
+  },
+  rig: {
+    name: 'Sailing rig',
+    note: 'A gaff mainsail on an unstayed mast that lifts out: the mast in a step on the hog and through a partner '
+      + 'at the sheer (a thwart, if one is in its way), with the boom and gaff on jaws, every spar short enough to '
+      + 'stow in the boat. The sail area comes from the sail area / displacement ratio on the boat loaded; the '
+      + 'mast goes where the sail\'s centre of effort leads the hull\'s centre of lateral resistance.',
+    defaults: () => ({ sail: 'gaff', sad: 18, area: null, lead: 0.08, mastX: null, crew: 200, boomAbove: 18,
+                       mastDia: null, partnerT: 1.5, board: true, rudder: true }),
+    fields: [
+      { key: 'sad', label: 'Sail area / displacement (SA/D)', kind: 'number' },
+      { key: 'area', label: 'Sail area, ft² (blank: from SA/D)', kind: 'number', blank: true },
+      { key: 'lead', label: 'Lead, fraction of the waterline length', kind: 'number' },
+      { key: 'crew', label: 'Crew aboard, lb, for the sizing', kind: 'number' },
+      { key: 'boomAbove', label: 'Boom above the sheer', kind: 'length' },
+      { key: 'partnerT', label: 'Partner thickness', kind: 'length' },
+      { key: 'board', label: 'Daggerboard and trunk', kind: 'bool' },
+      { key: 'rudder', label: 'Kick-up rudder and tiller', kind: 'bool' },
+    ],
+    why: { sad: '15–16 is gentle, about 18 a lively small boat, 20 and up a racing dinghy',
+           lead: 'CE ahead of CLR by 5–15% of the waterline; less for a single sail. More lead, less weather helm',
+           boomAbove: 'about 18″ clears a head ducking under it from the thwart' },
+  },
 };
 
 export const FEATURE_ORDER = ['frames', 'floors', 'floorboards', 'gunwales', 'breasthook', 'quarterKnees', 'thwarts',
-  'buoyancy', 'deck'];
+  'buoyancy', 'deck', 'rowing', 'rig'];
 
 /** The feature of a type in a project, with its defaults filled in, or null if off. */
 export function featureParams(project, type) {

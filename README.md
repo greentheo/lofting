@@ -645,6 +645,63 @@ The Build tab checks it:
 On the Pooduck the deck, beams, carlins and coaming weigh about 32 lb, and
 the water comes in at about 43° of heel instead of 25°.
 
+### Oarlocks and oars
+
+Switch on **Oarlocks and oars** and pick the thwart to row from. The boat gets:
+- an **oarlock socket** each side, 12″ aft of that thwart's aft edge (9–12″
+  is usual), its pin over the middle of the gunwale, inwale to outwale;
+- a hardwood **pad** under each socket, scribed to the gunwale (or to the
+  side deck, where there is one) and as deep as it takes to bring the
+  oarlock's throat about **7″ above the seat**;
+- **oars** to suit the spread between the pins, by the old rule that the
+  inboard is 7/25 of the oar and half the spread plus an inch or two of
+  overlap. Bought oars come in 6″ steps, so the nearest one is listed under
+  Hardware with where the leather goes; or tick "make the oars" for 2×4
+  blanks on the stock list.
+
+The oars are drawn shipped in the Build tab but are gear, not boat: they are
+not weighed with the hull. The Build tab checks the pads bed on what they sit
+on, the throat height (6–9″), the pins over the gunwale, and that the oars
+stow inside the boat.
+
+On the Pooduck, rowing from the centre thwart, the oarlocks are about 4′ 3″
+apart and the oars come out at 8′.
+
+### The sailing rig
+
+Switch on **Sailing rig** and the boat gets a **gaff mainsail** on an unstayed
+mast that lifts out:
+- **sail area** from the sail area / displacement ratio, SA/D = SA ÷ (D/64)^⅔,
+  18 by default (15–16 is gentle, 20 and up a racing dinghy). D is the boat as
+  built plus its crew (200 lb by default), so the sail follows the boat;
+- the **mast** where the sail's centre of effort leads the hull's centre of
+  lateral resistance (the underwater profile's centroid at the loaded
+  waterline) by 8% of the waterline length (5–15% is usual);
+- a **step** on the hog and a **partner** at the sheer: a thwart, if one is in
+  the mast's way, or a board across under the inwales (under the foredeck,
+  in place of the beam there);
+- **mast, boom and gaff** on the stock list, each laminated from two boards
+  and planed round, with hardwood jaw cheeks; the sail, blocks, line and
+  cleats under Hardware;
+- a **daggerboard** about 4½% of the sail area, three times as deep as it is
+  wide, its trunk (ply sides on timber logs, a post at each end) placed at the
+  hull's centre of lateral resistance and shifted to land between the floors
+  and frames; the mast balances against the hull and board together;
+- a **kick-up rudder**, about 2% of the sail area below the waterline, between
+  ply cheeks on pintles and gudgeons, with a tiller.
+
+Set the sail area or the mast position yourself and the card says where the
+balance would put it. The Build tab checks the mast's heel in its step and
+its partner over the step, anything it passes through (thwarts, deck beams,
+floors, a tank that needs a mast tube), that every spar stows inside the
+boat, the lead, and the trunk clear of floors and frames with its top well
+above the waterline. The Float tab works out the wind it takes to put the water
+in, with the crew in the middle and sitting out.
+
+On the Pooduck: 62 ft², a mast of 8′ 6″, 2¼″ at the partner, about 30 lb of
+spars and framing; a steady 12 knots puts the water in with the crew sitting
+in the middle.
+
 ### Floors and floorboards
 
 Switch on **Floors** and there is a floor across the keel at each station
@@ -1031,6 +1088,47 @@ nest. Parts in that band vanished silently. `usableStock()` in `js/nesting.js`
 is now the single answer to "how big can a part be", and everything that decides
 where to cut measures against it.
 
+
+### Start from a hull type
+
+No plan to trace? The Scale tab starts one from the app's own numbers (never
+from anyone's plan): the lines are laid on the views as if traced, then
+lofted, planked, outfitted and floated like any other, and can be stretched.
+
+- **Flat-bottom skiff**, 10–18′: a wide bottom flat across, rockered fore and
+  aft, flared sides, a raked stem and transom. Steady: a 14-footer has a GM of
+  about 38″ with one aboard.
+- **Dory**, 12–18′: a narrower bottom, more flare, more sheer. Tender until
+  it is loaded and heeled onto its flare: GM about 9″ at 14′.
+
+Shorter or longer, beam and depth go as the square root of the length, and
+the stations stay about as far apart, with a half station in the last bay
+where the flare twists into the stem. Each comes with gunwales, knees and a
+thwart at a rowing height for its depth.
+
+A bottom flat across is cut as **one panel across the centreline**, not two
+halves: the halves lie in one plane there and their centreline edge develops
+dead straight, so each half mirrored about it is the whole bottom (as long as
+it fits the sheet's width). It is cut once, and the sides are still a pair.
+
+### A new hull from this one
+
+The Scale tab can also stretch the hull: **length**, **beam** and **depth**
+each by its own factor (0.5–2). A stretch along each axis keeps straight lines
+straight and flat planes flat, so a hull that planks well gives one that
+planks well, and the new boat goes through the same lofting, planking, build
+checks and Float tab as the old.
+
+It is done in the calibrations, so the tracing stays on the drawing: the new
+hull simply has more (or fewer) inches to each pixel along each axis, and the
+stations move with the length. Thwarts and a set mast position move with the
+length; seat heights do not, being sized to a person; a set sail area is
+cleared so the rule sizes the sail for the new boat; pinned notes are
+dropped. The open project is saved to a file first, then replaced.
+
+Stretched to 14′ 4″ (length +12%, beam and depth +5%), the Pooduck still
+planks with no errors, weighs about 180 lb against 157, and its Coast Guard
+capacity goes from about 730 to 910 lb.
 ### The two exports
 
 There are exactly two, and they are **the same package in two formats**:

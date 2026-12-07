@@ -19,6 +19,7 @@ import { plankedSections } from './cadexport.js';
 import { DEFAULT_PLANK } from './defaults.js';
 import { buildModel } from './buildmodel.js';
 import { boatMass, centreOf } from './mass.js';
+import { windHeel } from './rig.js';
 import { prepareHull, floatTrimmed, heelCurve, heelUnder, swamped, capsized, tankBelow } from './stability.js';
 
 export const WATER = { fresh: 62.4, salt: 64.0 };        // lb per cubic foot
@@ -346,6 +347,14 @@ export function hydroReport(project, settings = {}, opts = {}) {
              slope: trimLoaded.slope || 0, xref: all.x,
              maxGz: Math.max(...hc.curve.filter((p) => !p.flooded).map((p) => p.gz), 0),
              shifts: crew > 0 ? [{ what: 'a foot to one side', ...shift(12) }, { what: 'out to the gunwale', ...shift(reach) }] : [] };
+    // Under sail: the wind it takes to put the water in, crew in the middle or sitting out.
+    const rig = outfit?.rig;
+    if (rig) {
+      const arm = rig.ce.z - (rig.clr?.z ?? trimLoaded.T);
+      const wh = windHeel(hc.curve, hull + crew, { area: rig.area, arm }, { lb: crew, d: reach }, hc.downflood);
+      heel.wind = { area: rig.area, arm, sad: rig.sad, toFlood: wh.toFlood,
+                    at: [6, 10, 15].map((kt) => ({ kt, deg: wh.heelAt(kt, false) })) };
+    }
   }
 
   // ── swamped and capsized ──

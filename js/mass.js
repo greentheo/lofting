@@ -105,6 +105,8 @@ function groupOf(part) {
   if (part.feature === 'buoyancy') return 'tanks';
   if (part.feature === 'thwarts') return 'seats';
   if (part.feature === 'deck') return 'deck';
+  if (part.feature === 'rowing') return 'sheer';
+  if (part.feature === 'rig') return 'rig';
   return 'sheer';                                          // gunwales, breasthook, quarter knees
 }
 
@@ -113,10 +115,11 @@ export const GROUPS = {
   backbone: 'keel, stem, hog and outer keel',
   frames: 'frames: moulds left in',
   floors: 'floors and floorboards',
-  sheer: 'gunwales, breasthook and knees',
+  sheer: 'gunwales, breasthook, knees and oarlock pads',
   seats: 'thwarts and risers',
   tanks: 'buoyancy tanks',
   deck: 'deck, beams, carlins and coaming',
+  rig: 'mast, spars, step and partner',
 };
 
 /**
@@ -125,6 +128,7 @@ export const GROUPS = {
  * @returns {null | {id, name, group, material, volume, lb, x, y, z}}
  */
 export function partMass(part, opts = {}) {
+  if (part.gear) return null;                              // oars and fittings go with the crew's gear
   const ply = opts.plyDensity ?? DENSITY.ply, timber = opts.timberDensity ?? DENSITY.timber;
   let volume = 0, c = null, material = 'timber';
   if (part.kind === 'panel') {

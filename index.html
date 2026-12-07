@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lofting — plan image to table of offsets</title>
-<link rel="stylesheet" href="css/app.css?v=2026-12-03.01.6dc1e491">
+<link rel="stylesheet" href="css/app.css?v=2026-12-03.01.18ee35e2">
 </head>
 <body>
 
@@ -318,6 +318,39 @@
       <div class="note" id="sweep-best"></div>
       <div class="tablewrap" id="sweep-out"></div>
       <div class="note" id="sweep-caveat"></div>
+
+      <h4>A new hull from this one</h4>
+      <p class="note">Scaling keeps the shape. To change it, stretch the <strong>length</strong>,
+        the <strong>beam</strong> and the <strong>depth</strong> each by its own amount. A stretch
+        along each axis keeps straight lines straight and flat planes flat, so a hull that planks
+        well still planks well: the new boat is lofted, planked and checked like this one.
+        The tracing stays on the drawing; what changes is how many inches each pixel is.
+        Thwarts and the mast move with the length; seat heights stay, being sized to a person.</p>
+      <div class="group">
+        <div class="field row">
+          <label><span>Length ×</span><input type="number" id="in-derive-length" min="0.5" max="2" step="0.01" value="1"></label>
+          <label><span>Beam ×</span><input type="number" id="in-derive-beam" min="0.5" max="2" step="0.01" value="1"></label>
+          <label><span>Depth ×</span><input type="number" id="in-derive-depth" min="0.5" max="2" step="0.01" value="1"></label>
+        </div>
+        <div class="note" id="derive-info">The new hull replaces the open project; this one is saved to a file first.</div>
+        <button class="btn primary" id="btn-derive">Make the new hull</button>
+      </div>
+
+      <h4>Start from a hull type</h4>
+      <p class="note">No plan to trace? Start from one of these, drawn from the app's own numbers
+        (not from anyone's plan): lines laid out as if traced, then lofted, planked, outfitted and
+        floated like any other. Stretch it above to taste.</p>
+      <div class="group">
+        <div class="field row">
+          <label><span>Type</span><select id="in-arch-type">
+            <option value="skiff">Flat-bottom skiff: wide bottom, steady</option>
+            <option value="dory">Dory: narrow bottom, flared sides, lively</option>
+          </select></label>
+          <label><span>Length, ft</span><input type="number" id="in-arch-length" min="8" max="20" step="0.5" value="14"></label>
+        </div>
+        <div class="note" id="arch-info">It replaces the open project; that one is saved to a file first.</div>
+        <button class="btn primary" id="btn-arch">Start this hull</button>
+      </div>
     </div>
 
     <!-- ── Outfit ────────────────────────────────────────────────────── -->
@@ -439,51 +472,55 @@
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=2026-12-03.01.6dc1e491",
-    "./js/assembly.js": "./js/assembly.js?v=2026-12-03.01.6dc1e491",
-    "./js/backbone.js": "./js/backbone.js?v=2026-12-03.01.6dc1e491",
-    "./js/buildmodel.js": "./js/buildmodel.js?v=2026-12-03.01.6dc1e491",
-    "./js/buoyancy.js": "./js/buoyancy.js?v=2026-12-03.01.6dc1e491",
-    "./js/cadexport.js": "./js/cadexport.js?v=2026-12-03.01.6dc1e491",
-    "./js/deck.js": "./js/deck.js?v=2026-12-03.01.6dc1e491",
-    "./js/defaults.js": "./js/defaults.js?v=2026-12-03.01.6dc1e491",
-    "./js/dxf.js": "./js/dxf.js?v=2026-12-03.01.6dc1e491",
-    "./js/fitcheck.js": "./js/fitcheck.js?v=2026-12-03.01.6dc1e491",
-    "./js/fixes.js": "./js/fixes.js?v=2026-12-03.01.6dc1e491",
-    "./js/floatviews.js": "./js/floatviews.js?v=2026-12-03.01.6dc1e491",
-    "./js/floors.js": "./js/floors.js?v=2026-12-03.01.6dc1e491",
-    "./js/fold.js": "./js/fold.js?v=2026-12-03.01.6dc1e491",
-    "./js/frames.js": "./js/frames.js?v=2026-12-03.01.6dc1e491",
-    "./js/geom.js": "./js/geom.js?v=2026-12-03.01.6dc1e491",
-    "./js/guide.js": "./js/guide.js?v=2026-12-03.01.6dc1e491",
-    "./js/hullquery.js": "./js/hullquery.js?v=2026-12-03.01.6dc1e491",
-    "./js/hydro.js": "./js/hydro.js?v=2026-12-03.01.6dc1e491",
-    "./js/imaging.js": "./js/imaging.js?v=2026-12-03.01.6dc1e491",
-    "./js/labels.js": "./js/labels.js?v=2026-12-03.01.6dc1e491",
-    "./js/loftsheet.js": "./js/loftsheet.js?v=2026-12-03.01.6dc1e491",
-    "./js/mass.js": "./js/mass.js?v=2026-12-03.01.6dc1e491",
-    "./js/model.js": "./js/model.js?v=2026-12-03.01.6dc1e491",
-    "./js/nesting.js": "./js/nesting.js?v=2026-12-03.01.6dc1e491",
-    "./js/offsets.js": "./js/offsets.js?v=2026-12-03.01.6dc1e491",
-    "./js/outfit.js": "./js/outfit.js?v=2026-12-03.01.6dc1e491",
-    "./js/packages.js": "./js/packages.js?v=2026-12-03.01.6dc1e491",
-    "./js/pdf.js": "./js/pdf.js?v=2026-12-03.01.6dc1e491",
-    "./js/planking.js": "./js/planking.js?v=2026-12-03.01.6dc1e491",
-    "./js/scalesweep.js": "./js/scalesweep.js?v=2026-12-03.01.6dc1e491",
-    "./js/sections.js": "./js/sections.js?v=2026-12-03.01.6dc1e491",
-    "./js/setup.js": "./js/setup.js?v=2026-12-03.01.6dc1e491",
-    "./js/stability.js": "./js/stability.js?v=2026-12-03.01.6dc1e491",
-    "./js/stock.js": "./js/stock.js?v=2026-12-03.01.6dc1e491",
-    "./js/tankplace.js": "./js/tankplace.js?v=2026-12-03.01.6dc1e491",
-    "./js/transom.js": "./js/transom.js?v=2026-12-03.01.6dc1e491",
-    "./js/units.js": "./js/units.js?v=2026-12-03.01.6dc1e491",
-    "./js/view.js": "./js/view.js?v=2026-12-03.01.6dc1e491",
-    "./js/viewer3d.js": "./js/viewer3d.js?v=2026-12-03.01.6dc1e491",
-    "three/addons/OrbitControls.js": "./vendor/OrbitControls.js?v=2026-12-03.01.6dc1e491",
-    "three": "./vendor/three.module.js?v=2026-12-03.01.6dc1e491"
+    "./js/app.js": "./js/app.js?v=2026-12-03.01.18ee35e2",
+    "./js/archetypes.js": "./js/archetypes.js?v=2026-12-03.01.18ee35e2",
+    "./js/assembly.js": "./js/assembly.js?v=2026-12-03.01.18ee35e2",
+    "./js/backbone.js": "./js/backbone.js?v=2026-12-03.01.18ee35e2",
+    "./js/buildmodel.js": "./js/buildmodel.js?v=2026-12-03.01.18ee35e2",
+    "./js/buoyancy.js": "./js/buoyancy.js?v=2026-12-03.01.18ee35e2",
+    "./js/cadexport.js": "./js/cadexport.js?v=2026-12-03.01.18ee35e2",
+    "./js/deck.js": "./js/deck.js?v=2026-12-03.01.18ee35e2",
+    "./js/defaults.js": "./js/defaults.js?v=2026-12-03.01.18ee35e2",
+    "./js/derive.js": "./js/derive.js?v=2026-12-03.01.18ee35e2",
+    "./js/dxf.js": "./js/dxf.js?v=2026-12-03.01.18ee35e2",
+    "./js/fitcheck.js": "./js/fitcheck.js?v=2026-12-03.01.18ee35e2",
+    "./js/fixes.js": "./js/fixes.js?v=2026-12-03.01.18ee35e2",
+    "./js/floatviews.js": "./js/floatviews.js?v=2026-12-03.01.18ee35e2",
+    "./js/floors.js": "./js/floors.js?v=2026-12-03.01.18ee35e2",
+    "./js/fold.js": "./js/fold.js?v=2026-12-03.01.18ee35e2",
+    "./js/frames.js": "./js/frames.js?v=2026-12-03.01.18ee35e2",
+    "./js/geom.js": "./js/geom.js?v=2026-12-03.01.18ee35e2",
+    "./js/guide.js": "./js/guide.js?v=2026-12-03.01.18ee35e2",
+    "./js/hullquery.js": "./js/hullquery.js?v=2026-12-03.01.18ee35e2",
+    "./js/hydro.js": "./js/hydro.js?v=2026-12-03.01.18ee35e2",
+    "./js/imaging.js": "./js/imaging.js?v=2026-12-03.01.18ee35e2",
+    "./js/labels.js": "./js/labels.js?v=2026-12-03.01.18ee35e2",
+    "./js/loftsheet.js": "./js/loftsheet.js?v=2026-12-03.01.18ee35e2",
+    "./js/mass.js": "./js/mass.js?v=2026-12-03.01.18ee35e2",
+    "./js/model.js": "./js/model.js?v=2026-12-03.01.18ee35e2",
+    "./js/nesting.js": "./js/nesting.js?v=2026-12-03.01.18ee35e2",
+    "./js/offsets.js": "./js/offsets.js?v=2026-12-03.01.18ee35e2",
+    "./js/outfit.js": "./js/outfit.js?v=2026-12-03.01.18ee35e2",
+    "./js/packages.js": "./js/packages.js?v=2026-12-03.01.18ee35e2",
+    "./js/pdf.js": "./js/pdf.js?v=2026-12-03.01.18ee35e2",
+    "./js/planking.js": "./js/planking.js?v=2026-12-03.01.18ee35e2",
+    "./js/rig.js": "./js/rig.js?v=2026-12-03.01.18ee35e2",
+    "./js/rowing.js": "./js/rowing.js?v=2026-12-03.01.18ee35e2",
+    "./js/scalesweep.js": "./js/scalesweep.js?v=2026-12-03.01.18ee35e2",
+    "./js/sections.js": "./js/sections.js?v=2026-12-03.01.18ee35e2",
+    "./js/setup.js": "./js/setup.js?v=2026-12-03.01.18ee35e2",
+    "./js/stability.js": "./js/stability.js?v=2026-12-03.01.18ee35e2",
+    "./js/stock.js": "./js/stock.js?v=2026-12-03.01.18ee35e2",
+    "./js/tankplace.js": "./js/tankplace.js?v=2026-12-03.01.18ee35e2",
+    "./js/transom.js": "./js/transom.js?v=2026-12-03.01.18ee35e2",
+    "./js/units.js": "./js/units.js?v=2026-12-03.01.18ee35e2",
+    "./js/view.js": "./js/view.js?v=2026-12-03.01.18ee35e2",
+    "./js/viewer3d.js": "./js/viewer3d.js?v=2026-12-03.01.18ee35e2",
+    "three/addons/OrbitControls.js": "./vendor/OrbitControls.js?v=2026-12-03.01.18ee35e2",
+    "three": "./vendor/three.module.js?v=2026-12-03.01.18ee35e2"
   }
 }
 </script>
-<script type="module" src="js/app.js?v=2026-12-03.01.6dc1e491"></script>
+<script type="module" src="js/app.js?v=2026-12-03.01.18ee35e2"></script>
 </body>
 </html>

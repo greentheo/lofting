@@ -327,7 +327,12 @@ export function buildModel(project, opts = {}) {
   push('deck-framing', 'Deck beams, carlins and king plank', ids((p) => p.outfit && p.step === 'deck-framing'));
   push('deck', 'Decks: foredeck halves and side decks', ids((p) => p.outfit && p.step === 'deck'));
   push('coaming', 'Coaming round the cockpit', ids((p) => p.outfit && p.step === 'coaming'));
+  push('rowing', 'Oarlock pads and sockets', ids((p) => p.outfit && p.step === 'rowing'));
+  push('rig-framing', 'Mast step on the hog, and the partner', ids((p) => p.outfit && p.step === 'rig-framing'));
+  push('trunk', 'Daggerboard trunk on its logs, the slot cut through', ids((p) => p.outfit && p.step === 'trunk'));
   push('floorboards', 'Floorboards, one panel a side', ids((p) => p.outfit && p.step === 'floorboards'));
+  push('oars', 'The oars, shipped', ids((p) => p.outfit && p.step === 'oars'));
+  push('rig', 'Mast stepped, boom and gaff, sail bent on; board and rudder', ids((p) => p.outfit && p.step === 'rig'));
 
   // ── the traced lines, for the overlay ───────────────────────────────
   const curves = Object.entries(half.edges || {}).map(([name, pts]) => ({ name, points: pts }));

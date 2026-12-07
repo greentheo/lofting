@@ -174,14 +174,52 @@ thumb, labelled as such in the app.
   The Float tab grows "swamped" and "capsized" cases. Wood floats by itself
   and that counts; metal fittings and ballast do not.
 
-### 4.5 Rowing
+### 4.5 Rowing (built)
 
-- **Oarlocks**: sockets and pads. The default position is about **12″ aft of
-  the thwart's aft edge**. The spread is the sheer breadth there.
-- **Oar length** from the spread, by the old rule of thumb that the inboard is
-  about **7/25** of the oar.
+- **Oarlocks**: top-mount sockets in hardwood pads, about **12″ aft of the
+  rowing thwart's aft edge**. The pin stands over the middle of the gunwale in
+  plan (inwale inner face to outwale outer face, each counted square to the
+  flaring side; decked, to the deck's edge). The spread is pin to pin.
+- **Pads** are scribed to what they sit on at their four corners: the gunwale
+  (inwale top leaning up inboard, plank edge level, outwale leaning down
+  outboard) or the side deck. Their depth brings the throat to about 7″ above
+  the seat, ¾″ to 4″ deep.
+- **Oar length** from the spread: inboard = spread/2 + overlap/2, oar =
+  inboard × 25/7, bought to the nearest 6″; or made from 2×4 blanks.
+- Oars are gear: drawn shipped, not weighed.
+- Checked (each with a mutation test): pad bedding within ⅛″, throat 6–9″
+  above the seat, pin over the gunwale, oars stow inside the boat.
 
 ### 4.6 Rig
+
+**Built (2026-12-07): the gaff main on an unstayed mast** (`js/rig.js`).
+- Area from SA/D (default 18) on D = the boat as built without the rig, plus
+  the crew (a second pass through the model with the rig left out). The rig's
+  own ~30 lb is not in D.
+- The sail's proportions, as fractions of the boom: luff 0.55, gaff 0.8 at 30°
+  off the mast. Its area is k·B², so the boom follows the area.
+- CLR: the centroid of the lateral plane (transom, keel line, stem) clipped at
+  the loaded level waterline, plus the daggerboard's area.
+- Daggerboard: 4.5% of SA, aspect 3, ¾″ thick; centre at the hull's CLR,
+  moved (up to 18″) until its trunk misses floors, frames left in and tank
+  bulkheads. Trunk: sides of ½″ (plank ply layers) on 1½″ logs, ¾″ posts,
+  top 4″ over the loaded waterline (or the thwart's top, if it crosses one).
+- Rudder: kick-up, 2% of SA below the waterline, aspect 2; ½″ ply cheeks; a
+  tiller 0.3 of the length (30–48″).
+- Mast x: CE = CLR + lead·LWL, lead 0.08 by default; the luff on the mast's
+  aft face. Mast diameter about 1/40 of its height above the partner, at
+  least 2″; boom 0.8 and gaff 0.7 of it.
+- Partner: a thwart the mast passes through; otherwise a board under the
+  inwales, or under the foredeck in place of any beam where the mast goes.
+- Wind heel: F = ½ρV²·1.2·A beam on, at the CE, against the CLR, ∝ cos²
+  heel; against W·GZ, plus the crew's weight times the gunwale's reach when
+  sitting out. Reported as the steady wind that reaches the downflooding
+  angle.
+- Checks (each with a mutation test): heel in the step, partner over the step,
+  the mast through thwarts, beams, floors or tanks, spars stowing, lead 5–15%,
+  the trunk clear of floors/frames/bulkheads, its top 2″+ above the water.
+
+The plan as specified:
 
 - **Decided default** (decision 2): a sailing rig.
   - The mast and boom **come down** for trailering or rowing: an unstayed mast,
@@ -462,7 +500,11 @@ existing nest unchanged.
 
 ## 8. New hulls (later)
 
-1. **Derive from a parent.** Take a lofted hull and stretch length, beam and
+1. **Derive from a parent.** *Built 2026-12-07 for length, beam and depth*
+   (`js/derive.js`, Scale tab): each view's calibration is stretched (inches
+   per pixel along and across, the datum with it) and the stations moved, so
+   every module reads the same affine hull. Sheer spring, rocker and transom
+   width (not affine) are still to come. Take a lofted hull and stretch length, beam and
    depth independently, then adjust sheer spring, rocker and transom width.
    Stretching each axis by a different amount maps straight lines to straight
    lines and planes to planes. So a plank surface that flat ply could bend
@@ -480,6 +522,15 @@ existing nest unchanged.
    | C | **Nordic double-ender** (færing type) | 14–22′ | 3–4 broad lapstrakes a side, high stem and sternpost, frames fitted to the planked shell | oars, a square or sprit sail | a **sternpost** as a real aft end. Frames shaped *to the planked shell* (rule 6). Broad planks twist hard at the ends, so the twist check matters |
    | D | **Paddle craft**: multi-chine canoe and kayak | 12–18′ | stitch-and-glue ply panels, double-ended. A strip-built canoe is the variant | paddle | double ends (C's sternpost). Narrow and low, so **stability** (GM, phase 4) is the number that matters. Strip-building: moulds + strip count/length instead of panels. The Coast Guard capacity rule does not cover canoes and kayaks, so the Float tab says so and gives its own figures |
    | E | **Outboard skiff / runabout** | 14–22′ | ply V-bottom (deadrise, chines, spray rails) on frames, chine logs and battens; motor well; a runabout adds decks and a console | outboard | a **V-bottom with deadrise** (a centreline keel landing, two bottom panels). Motor-well and transom-height features. Planing checks: weight per foot of length, and the Coast Guard's horsepower-capacity rule for small outboard boats. Decks are curved ply, so rule 6 applies |
+
+   **Built 2026-12-07: A**, the flat-bottom skiff and the dory
+   (`js/archetypes.js`): parametric lines written as a project, one pixel to
+   the inch, the bottom's centreline named so no keel timber is made; sized by
+   length with beam and depth as its square root and stations kept near the
+   14′ spacing, plus a half station in the bow bay; clean of build errors at
+   every length offered. A flat bottom is cut as one panel across the
+   centreline (`acrossCentreline` in `cadexport.js`). B is the derive tool on
+   the Pooduck (8.1).
 
    Suggested order: **B → A → C → D → E**.
    - B already works.

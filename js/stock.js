@@ -78,12 +78,24 @@ export function stockList(pieces) {
   const unbuyable = [];
   for (const piece of pieces) {
     const a = Math.min(piece.t, piece.w), b = Math.max(piece.t, piece.w);
-    const pick = boardFor(a, b);
-    if (!pick) { unbuyable.push(piece); continue; }
     const len = lengthPlan(piece.length, a);
     const sticks = piece.qty * len.segments;              // pieces of board-length to cut
-    const boards = Math.ceil(sticks / (pick.n * len.perLength));
-    lines.push({ ...piece, board: pick.board, perSection: pick.n, ...len, boards });
+    // The board that leaves the least wood bought for these pieces: per piece
+    // the widest board rips most economically, but two short blocks do not
+    // justify a whole 1x12, so what is actually bought decides, then the rip.
+    let pick = null;
+    for (const board of BOARDS) {
+      const n = piecesPerSection(board, a, b);
+      if (!n) continue;
+      const boards = Math.ceil(sticks / (n * len.perLength));
+      const bought = boards * board.t * board.w;
+      const per = (board.t * board.w) / n;
+      if (!pick || bought < pick.bought - 1e-9 || (Math.abs(bought - pick.bought) < 1e-9 && per < pick.per - 1e-9)) {
+        pick = { board, n, per, boards, bought };
+      }
+    }
+    if (!pick) { unbuyable.push(piece); continue; }
+    lines.push({ ...piece, board: pick.board, perSection: pick.n, ...len, boards: pick.boards });
   }
   // What to buy: boards of each size and length, summed.
   const buy = new Map();

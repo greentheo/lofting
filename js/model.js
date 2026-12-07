@@ -120,6 +120,8 @@ export class Project {
                     partsOff: [], loftGrid: 6, paper: 'letter', rotations: 4, backboneThickness: 0.75, setupHeight: null,
                     ...(data.output || {}) };
     this.spacingChain = data.spacingChain || '';
+    // A hull stretched from another (derive.js): its factors and its parent's name.
+    this.derived = data.derived || null;
     // The builder's own notes, pinned to a place on the boat in the Build tab:
     // [{id, at: {x, y, z}, part, note, created}], boat coordinates.
     this.pins = (data.pins || []).map((p) => ({ ...p, at: { ...p.at } }));
@@ -160,7 +162,7 @@ export class Project {
       stations: this.stations, views: this.views.map((v) => v.toJSON()),
       curves: this.curves.map((c) => c.toJSON()),
       mask: this.mask, snap: this.snap, output: this.output, spacingChain: this.spacingChain,
-      pins: this.pins, features: this.features,
+      pins: this.pins, features: this.features, ...(this.derived ? { derived: this.derived } : {}),
     };
   }
 }

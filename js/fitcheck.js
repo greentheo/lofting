@@ -17,6 +17,7 @@ import { centrelineDrift } from './sections.js';
 import { realAround } from './planking.js';
 import { tightestPlanBend, BEND_RATIO } from './outfit.js';
 import { PLY_BEND_RATIO, DECK_DISTORTION, PORT_DECK_CLEAR, PORT_MARGIN, TANK_DECK_CLEAR } from './deck.js';
+import { THROAT_LOW, THROAT_HIGH } from './rowing.js';
 
 const fmtIn = (v) => `${v.toFixed(3)}"`;
 
@@ -81,6 +82,8 @@ export function fitCheck(model, opts = {}) {
   checkFloorboards(model, say, fmt, tol);
   checkDeck(model, say, fmt, tol);
   checkPorts(model, say, fmt);
+  checkRowing(model, say, fmt, tol);
+  checkRig(model, say, fmt);
 
   const rank = { error: 0, warn: 1, note: 2 };
   return out.sort((a, b) => rank[a.level] - rank[b.level] || b.size - a.size);
@@ -1053,6 +1056,221 @@ function checkPorts(model, say, fmt) {
         text: `${low.d.name} is right over it. A screw-in lid wants ${fmt(PORT_DECK_CLEAR)} or more to get a hand on it: lower the tank top, or move the port.`,
         at: P, parts: [t.id, low.d.id] });
     }
+  }
+}
+
+// ─── rowing ──────────────────────────────────────────────────────────────
+//
+// The pad is placed from the hull query's sheer and the deck's formula; what
+// it actually sits on is the deck pieces as unrolled and the gunwales as
+// swept. The oarlock's height is read against the thwart as cut.
+
+/** The top of whatever is under (x, y) in plan: deck pieces and gunwale rails. */
+function supportTop(model, x, y) {
+  let top = null;
+  const ay = Math.abs(y);
+  // the sheer plank's top edge, plank-thick
+  const panels = model.parts.filter((p) => p.kind === 'panel' && p.side === 'port');
+  const hi = Math.max(-1, ...panels.map((p) => p.order));
+  for (const p of panels.filter((q) => q.order === hi)) {
+    const e = edgeAt(p.target.slice(p.rungs, 2 * p.rungs).slice().sort((a, b) => a.x - b.x), x);
+    if (e && ay >= Math.abs(e.y) - 1e-6 && ay <= Math.abs(e.y) + (p.thickness || 0) + 1e-6) top = top == null ? e.z : Math.max(top, e.z);
+  }
+  for (const d of model.parts) {
+    if (d.feature === 'deck' && d.grid && d.side === 'port') {
+      for (const [a, b, c] of d.tris) {
+        const A = d.target[a], B = d.target[b], C = d.target[c];
+        const den = (B.y - C.y) * (A.x - C.x) + (C.x - B.x) * (A.y - C.y);
+        if (Math.abs(den) < 1e-12) continue;
+        const l1 = ((B.y - C.y) * (x - C.x) + (C.x - B.x) * (ay - C.y)) / den;
+        const l2 = ((C.y - A.y) * (x - C.x) + (A.x - C.x) * (ay - C.y)) / den;
+        const l3 = 1 - l1 - l2;
+        if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue;
+        const z = l1 * A.z + l2 * B.z + l3 * C.z + (d.thickness || 0);
+        top = top == null ? z : Math.max(top, z);
+      }
+    }
+    if (/^outfit-(inwale|outwale)-port$/.test(d.id)) {
+      const R = d.rails;
+      for (let i = 0; i + 1 < R.length; i++) {
+        if (x < R[i][0].x || x > R[i + 1][0].x) continue;
+        const t = (x - R[i][0].x) / ((R[i + 1][0].x - R[i][0].x) || 1);
+        const c0 = R[i].map((q, k) => ({ y: lerp(q.y, R[i + 1][k].y, t), z: lerp(q.z, R[i + 1][k].z, t) }));
+        const ys = [c0[0].y, c0[3].y];
+        if (ay < Math.min(...ys) - 1e-6 || ay > Math.max(...ys) + 1e-6) continue;
+        // across the stick's top face, from its corner on the planking to the other
+        const w = Math.abs(c0[3].y - c0[0].y) < 1e-9 ? 0 : (ay - c0[0].y) / (c0[3].y - c0[0].y);
+        const z = lerp(c0[0].z, c0[3].z, Math.max(0, Math.min(1, w)));
+        top = top == null ? z : Math.max(top, z);
+      }
+    }
+  }
+  return top;
+}
+
+// A pad is bedded in thickened epoxy, which fills up to about ⅛″: the ridge of
+// the plank's top edge between a leaning inwale and outwale is within that.
+const PAD_BEDDING = 1 / 8;
+
+function checkRowing(model, say, fmt, tol) {
+  const limit = Math.max(tol, PAD_BEDDING);
+  for (const pad of model.parts.filter((q) => /^outfit-oarlock-pad-port/.test(q.id))) {
+    const P = pad.pad;
+    let worst = null;
+    for (const x of [P.x0 + 0.25, (P.x0 + P.x1) / 2, P.x1 - 0.25]) {
+      for (const y of [P.y0 + 0.1, (P.y0 + P.y1) / 2, P.y1 - 0.1]) {
+        const s = supportTop(model, x, y);
+        const u = (x - P.x0) / (P.x1 - P.x0), v = (y - P.y0) / (P.y1 - P.y0);
+        const zb = lerp(lerp(P.z00, P.z01, v), lerp(P.z10, P.z11, v), u);       // the pad's underside there
+        const gap = s == null ? Infinity : zb - s;
+        if (!worst || Math.abs(gap) > Math.abs(worst.gap)) worst = { gap, at: { x, y, z: zb } };
+      }
+    }
+    if (worst && Math.abs(worst.gap) > limit) {
+      say({ check: 'rowing', level: !Number.isFinite(worst.gap) || Math.abs(worst.gap) > 0.25 ? 'error' : 'warn',
+        size: Math.min(99, Math.abs(worst.gap)),
+        title: !Number.isFinite(worst.gap) ? 'The oarlock pad hangs over nothing'
+          : worst.gap > 0 ? `The oarlock pad stands ${fmt(worst.gap)} off what is under it`
+            : `The oarlock pad cuts ${fmt(-worst.gap)} into what is under it`,
+        text: `The pad should bed on the gunwale (or the side deck) all along its length; thickened epoxy fills ${fmt(PAD_BEDDING)}, not more. Fit it to what is there.`,
+        at: worst.at, parts: [pad.id] });
+    }
+  }
+  const lock = model.parts.find((q) => q.id === 'outfit-oarlock-port');
+  const r = model.sources?.outfit?.rowing;
+  if (lock && r) {
+    const seat = model.parts.find((q) => q.id === r.seat);
+    const above = lock.pin.z - Math.max(...seat.target.map((q) => q.z));
+    if (above < THROAT_LOW - 1e-6 || above > THROAT_HIGH + 1e-6) {
+      say({ check: 'rowing', level: 'warn', size: above < THROAT_LOW ? THROAT_LOW - above : above - THROAT_HIGH,
+        title: `The oarlocks are ${fmt(above)} above the seat`,
+        text: `About 7″ is comfortable (${THROAT_LOW}–${THROAT_HIGH}″ works; a rule of thumb): lower and the knees get in the way of `
+          + 'the handles, higher and the blade will not stay buried. Change the pad, or the thwart\'s height.',
+        at: lock.pin, parts: [lock.id, seat.id] });
+    }
+    // over the gunwale, inwale to outwale
+    const pin = lock.pin;
+    const top = supportTop(model, pin.x, pin.y);
+    const pads = model.parts.find((q) => q.id === 'outfit-oarlock-pad-port')?.pad;
+    if (top == null || (pads && (pin.y < pads.y0 || pin.y > pads.y1))) {
+      say({ check: 'rowing', level: 'error', size: 1, title: 'The oarlock socket is not over the gunwale',
+        text: 'The socket must go down through the pad into solid wood.', at: pin, parts: [lock.id] });
+    }
+    // the oars stow in the boat
+    const hq = model.sources.outfit.hq;
+    const room = hq.xMax - hq.xMin - 2;
+    if (r.oar.length > room) {
+      say({ check: 'rowing', level: 'warn', size: r.oar.length - room,
+        title: `The oars are ${fmt(r.oar.length - room)} longer than the boat`,
+        text: 'They will not stow inside her fore and aft. Shorter oars, or two-piece ones.', parts: [lock.id] });
+    }
+  }
+}
+
+// ─── rig ──────────────────────────────────────────────────────────────────
+//
+// Read from the placed parts: the mast's axis against the partner's hole and
+// the step's mortise, and everything else it passes on its way down.
+
+export const LEAD_LOW = 0.05, LEAD_HIGH = 0.15;
+
+function checkRig(model, say, fmt) {
+  const r = model.sources?.outfit?.rig;
+  const mast = model.parts.find((q) => q.id === 'outfit-mast');
+  if (!r || !mast) return;
+  const { foot, head, dia } = mast.spar;
+  const rad = dia / 2;
+  const axisAt = (z) => foot.x + ((z - foot.z) / (head.z - foot.z || 1)) * (head.x - foot.x);
+  // into the step
+  const step = model.parts.find((q) => q.id === 'outfit-mast-step');
+  const sb = step?.stepBox;
+  if (!sb || foot.x - rad < sb.x0 - 1e-6 || foot.x + rad > sb.x1 + 1e-6 || foot.z < sb.z0 - 1e-6 || foot.z > sb.z1) {
+    say({ check: 'rig', level: 'error', size: sb ? Math.max(sb.x0 - (foot.x - rad), foot.x + rad - sb.x1, sb.z0 - foot.z, foot.z - sb.z1, 0.1) : 1,
+      title: 'The mast\'s heel is not in its step',
+      text: 'The tenon at the mast\'s foot must sit in the step\'s mortise, on the hog.', at: foot, parts: [mast.id, step?.id].filter(Boolean) });
+  }
+  // through the partner
+  const pp = model.parts.find((q) => q.id === 'outfit-mast-partner')?.partner;
+  if (pp) {
+    const z = (pp.z0 + pp.z1) / 2, cx = (pp.x0 + pp.x1) / 2, off = Math.abs(axisAt(z) - cx);
+    if (off > 0.125 || cx - (pp.x0) < rad) {
+      say({ check: 'rig', level: 'error', size: off, title: `The partner's hole is ${fmt(off)} off the mast`,
+        text: 'The hole in the partner must be over the step, so the mast stands where it was drawn and lifts straight out.',
+        at: { x: cx, y: 0, z }, parts: [mast.id, 'outfit-mast-partner'] });
+    }
+  }
+  const zs = (q) => (q.target || q.rails?.flat() || []).map((c) => c.z);
+  const xs = (q) => (q.target || q.rails?.flat() || []).map((c) => c.x);
+  const inMast = (q) => {
+    const X = xs(q), Z = zs(q);
+    if (!X.length) return false;
+    const z0 = Math.min(...Z), z1 = Math.max(...Z), zc = Math.min(Math.max((z0 + z1) / 2, foot.z), head.z);
+    const ax = axisAt(zc);
+    return z1 > foot.z && z0 < head.z && ax + rad > Math.min(...X) && ax - rad < Math.max(...X);
+  };
+  // anything else in its way: floors, thwarts that aren't the partner, deck beams
+  for (const q of model.parts) {
+    if (q.feature === 'rig' || q.kind === 'panel') continue;
+    const floor = q.feature === 'floors' && q.kind === 'board';
+    const thwart = q.feature === 'thwarts' && q.kind === 'board' && r.partner.id !== q.id;
+    const beam = q.feature === 'deck' && q.step === 'deck-framing' && /beam/.test(q.id);
+    if (!(floor || thwart || beam) || !inMast(q)) continue;
+    if (floor) {
+      say({ check: 'rig', level: 'warn', size: 1, title: `The mast step runs into ${q.name.toLowerCase()}`,
+        text: 'Notch the step over the floor, or let the floor be the step, or move the mast.', at: foot, parts: [mast.id, q.id] });
+    } else {
+      say({ check: 'rig', level: 'error', size: 1, title: `The mast goes through ${q.name.toLowerCase()}`,
+        text: thwart ? 'Make that thwart the partner, or move it or the mast.' : 'Move the beam clear of the mast; the partner takes its place.',
+        at: { x: axisAt(Math.max(...zs(q))), y: 0, z: Math.max(...zs(q)) }, parts: [mast.id, q.id] });
+    }
+  }
+  // through a tank: it must stay sealed
+  for (const t of model.sources.outfit.tanks || []) {
+    if (foot.x > Math.min(t.x0, t.x1) && foot.x < Math.max(t.x0, t.x1)) {
+      say({ check: 'rig', level: 'warn', size: 1, title: `The mast goes down through the ${t.name.toLowerCase()}`,
+        text: 'Glass a mast tube through the tank top to the step so the tank stays airtight, or move the bulkhead.',
+        at: foot, parts: [mast.id] });
+    }
+  }
+  // every spar stows
+  const room = r.stow ?? Infinity;
+  for (const q of model.parts.filter((p) => p.feature === 'rig' && p.spar)) {
+    if (q.spar.length > room + 1e-6) {
+      say({ check: 'rig', level: 'warn', size: q.spar.length - room, title: `The ${q.name.toLowerCase()} is ${fmt(q.spar.length - room)} too long to stow`,
+        text: 'Every spar should lie inside the boat for trailering and rowing. Less sail area, or a taller, narrower sail.', parts: [q.id] });
+    }
+  }
+  // the daggerboard trunk: clear of floors, frames and bulkheads, and its top above the water
+  const side = model.parts.find((q) => q.id === 'outfit-trunk-side-port');
+  if (side?.trunk) {
+    const t = side.trunk;
+    for (const q of model.parts) {
+      const across = (q.feature === 'floors' && q.kind === 'board') || q.kind === 'frame'
+        || (q.feature === 'buoyancy' && /bulkhead/.test(q.id));
+      if (!across) continue;
+      const P = q.target || [];
+      if (!P.length || Math.min(...P.map((c) => Math.abs(c.y))) > 1.5) continue;
+      const X = P.map((c) => c.x);
+      if (Math.max(...X) > t.x0 && Math.min(...X) < t.x1 && Math.min(...P.map((c) => c.z)) < t.z1) {
+        say({ check: 'rig', level: 'error', size: Math.min(Math.max(...X) - t.x0, t.x1 - Math.min(...X)),
+          title: `The daggerboard trunk lands on ${q.name.toLowerCase()}`,
+          text: 'The slot would cut it through. Move the board, or leave that floor out and let the trunk\'s logs tie the bottom.',
+          at: { x: (t.x0 + t.x1) / 2, y: 0, z: t.z0 }, parts: [side.id, q.id] });
+      }
+    }
+    const T = r.design?.T;
+    if (Number.isFinite(T) && t.z1 - T < 2) {
+      say({ check: 'rig', level: 'error', size: 2 - (t.z1 - T), title: `The trunk's top is ${fmt(t.z1 - T)} above the waterline`,
+        text: 'Loaded and heeled, the water comes up the slot and over the top. Take the trunk up well clear of it.',
+        at: { x: (t.x0 + t.x1) / 2, y: 0, z: t.z1 }, parts: [side.id] });
+    }
+  }
+  // balance
+  if (r.leadFrac < LEAD_LOW - 1e-6 || r.leadFrac > LEAD_HIGH + 1e-6) {
+    say({ check: 'rig', level: 'warn', size: Math.abs(r.leadFrac - (r.leadFrac < LEAD_LOW ? LEAD_LOW : LEAD_HIGH)),
+      title: `The sail leads the hull by ${(100 * r.leadFrac).toFixed(0)}% of the waterline`,
+      text: `About ${100 * LEAD_LOW}–${100 * LEAD_HIGH}% is usual (rule of thumb): with less she will gripe up into the wind, `
+        + 'with more she will want to bear away. Move the mast.', at: { x: r.ce.x, y: 0, z: r.ce.z }, parts: [mast.id] });
   }
 }
 

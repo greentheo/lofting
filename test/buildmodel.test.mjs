@@ -1533,3 +1533,295 @@ test('tank search under a deck: no tank top is tried up into the deck beams', as
     });
   }
 });
+
+// ─── rowing (phase 5) ─────────────────────────────────────────────────────
+
+import { oarFor, INBOARD_RATIO } from '../js/rowing.js';
+
+// The test skiff is deep: its thwarts go up to 14″ so the oarlocks come out near 7″ over them.
+const ROW_ON = ALL_ON.map((f) => (f.type === 'thwarts'
+  ? { type: 'thwarts', params: { seats: f.params.seats.map((q) => ({ ...q, height: 14 })) } } : f));
+const rowed = (params = {}, deck = null) => {
+  const p = outfitted([...ROW_ON, { type: 'rowing', params }]);
+  if (deck) p.features.push({ type: 'deck', params: deck });
+  return p;
+};
+const rowFindings = (m) => fitCheck(m).filter((f) => f.check === 'rowing');
+
+test('oars: the inboard is 7/25 of the oar, half the spread plus half the overlap; bought in 6″ steps', () => {
+  const o = oarFor(50, 2);
+  close(o.inboard, 26, 1e-12, 'inboard');
+  close(o.length * INBOARD_RATIO, o.inboard, 1e-12, 'the rule');
+  assert.equal(o.buy % 6, 0);
+  assert.ok(Math.abs(o.buy - o.length) <= 3);
+});
+
+test('rowing: oarlocks aft of the thwart over the gunwale, pads bedded, oars to the spread', () => {
+  const m = buildModel(rowed(), LAPPED);
+  const r = m.sources.outfit.rowing;
+  const seat = m.parts.find((q) => q.id === r.seat);
+  close(r.x, Math.min(...seat.target.map((q) => q.x)) - 12, 1e-9, '12″ aft of the aft edge');
+  const lock = m.parts.find((q) => q.id === 'outfit-oarlock-port');
+  close(r.spread, 2 * lock.pin.y, 1e-9, 'spread');
+  assert.ok(r.throat >= 6 && r.throat <= 9.5, `throat ${r.throat}`);
+  assert.deepEqual(rowFindings(m).map((f) => f.title), []);
+  for (const s of ['rowing', 'oars']) assert.ok(m.steps.some((q) => q.id === s), s);
+  // Oars and oarlocks are gear: drawn, not weighed with the boat. The pads are boat.
+  const items = boatMass(m).items.map((q) => q.id);
+  assert.ok(!items.some((id) => /oar-|oarlock-(port|stbd)$/.test(id)) && items.includes('outfit-oarlock-pad-port'));
+  const { outfit } = collectParts(rowed(), LAPPED);
+  assert.ok(outfit.hardware.some((h) => /Oarlock socket/.test(h.name)) && outfit.hardware.some((h) => /^Oars, /.test(h.name)));
+  const made = collectParts(rowed({ make: true }), LAPPED).outfit;
+  assert.ok(made.stock.some((q) => q.name === 'Oar blank') && !made.hardware.some((h) => /^Oars, /.test(h.name)));
+});
+
+test('rowing on a side deck: the pad beds on the deck, inside its edge', () => {
+  const m = buildModel(rowed({}, {}), LAPPED);
+  const r = m.sources.outfit.rowing;
+  assert.ok(r.decked);
+  const pad = m.parts.find((q) => q.id === 'outfit-oarlock-pad-port').pad;
+  assert.ok(pad.y1 <= m.sources.outfit.deck.Y(r.x) + 1e-9, 'not past the deck edge');
+  assert.deepEqual(rowFindings(m).map((f) => f.title), []);
+});
+
+test('rowing checks: each one catches its own mistake', () => {
+  const caught = (mutate, re, params) => {
+    const m = buildModel(rowed(params), LAPPED);
+    mutate(m);
+    const f = rowFindings(m);
+    assert.ok(f.some((q) => re.test(q.title)), `${re}: ${f.map((q) => q.title).join(' | ') || 'nothing'}`);
+  };
+  const part = (m, id) => m.parts.find((q) => q.id === id);
+  caught((m) => { const p = part(m, 'outfit-oarlock-pad-port'); p.pad = { ...p.pad, z00: p.pad.z00 + 0.4, z01: p.pad.z01 + 0.4 }; },
+    /pad stands .* off/);
+  caught((m) => { const p = part(m, 'outfit-oarlock-pad-port'); p.pad = { ...p.pad, z10: p.pad.z10 - 0.4, z11: p.pad.z11 - 0.4 }; },
+    /pad cuts .* into/);
+  caught((m) => { const l = part(m, 'outfit-oarlock-port'); l.pin = { ...l.pin, z: l.pin.z + 6 }; }, /oarlocks are .* above the seat/);
+  caught((m) => { const l = part(m, 'outfit-oarlock-port'); l.pin = { ...l.pin, y: l.pin.y + 4 }; }, /not over the gunwale/);
+  caught((m) => { m.sources.outfit.rowing.oar.length = 400; }, /oars are .* longer than the boat/);
+});
+
+// ─── sailing rig (phase 5) ───────────────────────────────────────────────
+
+import { saOverD, areaFor, boomFor, gaffSail, polyCentroid, lateralPlane, windHeel, windMoment, IN2_PER_FT2 } from '../js/rig.js';
+import { hullSections } from '../js/hydro.js';
+
+const rigged = (params = {}, more = []) => outfitted([...ROW_ON, ...more, { type: 'rig', params }]);
+const rigFindings = (m) => fitCheck(m).filter((f) => f.check === 'rig');
+
+test('rig rules: SA/D and its inverse; the boom gives the area; centroids', () => {
+  close(saOverD(areaFor(18, 400), 400), 18, 1e-9, 'SA/D round trip');
+  close(areaFor(18, 64), 18, 1e-9, 'one cubic foot displaced: SA = SA/D');
+  const B = boomFor(60 * IN2_PER_FT2);
+  close(polyCentroid(gaffSail(B).corners).area, 60 * IN2_PER_FT2, 1e-6, 'area from the boom');
+  const sq = polyCentroid([{ x: 0, z: 0 }, { x: 2, z: 0 }, { x: 2, z: 2 }, { x: 0, z: 2 }]);
+  close(sq.area, 4, 1e-12); close(sq.x, 1, 1e-12); close(sq.z, 1, 1e-12);
+  // The CE of a gaff sail is aft of its luff and well up it.
+  const c = polyCentroid(gaffSail(100).corners);
+  assert.ok(c.x < 0 && c.z > 20, JSON.stringify(c));
+});
+
+test('rig: sail area from SA/D on the boat loaded, mast where the sail leads the hull, all of it fitting', () => {
+  const m = buildModel(rigged(), LAPPED);
+  const r = m.sources.outfit.rig;
+  assert.ok(r, 'a rig');
+  close(r.sad, 18, 1e-9, 'SA/D 18 by default');
+  close(r.area, areaFor(18, r.design.W), 1e-9, 'area by the rule');
+  close(r.leadFrac, 0.08, 1e-9, 'the default lead');
+  // The CLR is the underwater profile's, at the loaded waterline.
+  const clr = lateralPlane(hullSections(rigged(), { ...LAPPED, noRig: true }), r.design.T);
+  close(r.clr.x, clr.x, 1e-9, 'CLR');
+  const mast = m.parts.find((q) => q.id === 'outfit-mast');
+  close(mast.spar.foot.x, r.mastX, 1e-9, 'stepped where placed');
+  assert.deepEqual(rigFindings(m).map((f) => f.title), []);
+  for (const s of ['rig-framing', 'rig']) assert.ok(m.steps.some((q) => q.id === s), s);
+  // Spars and framing are weighed; the sail is not.
+  const items = boatMass(m).items;
+  assert.ok(items.some((q) => q.id === 'outfit-mast' && q.group === 'rig') && !items.some((q) => q.id === 'outfit-sail'));
+  const { outfit } = collectParts(rigged(), LAPPED);
+  for (const n of ['Mast lamination', 'Boom lamination', 'Gaff lamination', 'Mast step']) assert.ok(outfit.stock.some((q) => q.name === n), n);
+  assert.ok(outfit.hardware.some((h) => /^Mainsail/.test(h.name)));
+  // A set area and mast position are kept.
+  const set = buildModel(rigged({ area: 50, mastX: r.mastX - 6 }), LAPPED).sources.outfit.rig;
+  close(set.area, 50, 1e-9); close(set.mastX, r.mastX - 6, 1e-9);
+  assert.ok(set.leadFrac < r.leadFrac);
+});
+
+test('rig checks: each one catches its own mistake', () => {
+  const caught = (mutate, re, params = {}, more = []) => {
+    const m = buildModel(rigged(params, more), LAPPED);
+    mutate(m);
+    const f = rigFindings(m);
+    assert.ok(f.some((q) => re.test(q.title)), `${re}: ${f.map((q) => q.title).join(' | ') || 'nothing'}`);
+  };
+  const part = (m, id) => m.parts.find((q) => q.id === id);
+  caught((m) => { const s = part(m, 'outfit-mast-step'); s.stepBox = { ...s.stepBox, x0: s.stepBox.x0 + 6, x1: s.stepBox.x1 + 6 }; },
+    /heel is not in its step/);
+  caught((m) => { const p = part(m, 'outfit-mast-partner'); p.partner = { ...p.partner, x0: p.partner.x0 + 1, x1: p.partner.x1 + 1 }; },
+    /partner's hole is .* off the mast/);
+  caught((m) => { m.sources.outfit.rig.stow = 40; }, /too long to stow/);
+  caught((m) => { m.sources.outfit.rig.leadFrac = 0.25; }, /leads the hull by 25%/);
+  caught((m) => { const s = part(m, 'outfit-trunk-side-port'); s.trunk = { ...s.trunk, z1: m.sources.outfit.rig.design.T + 0.5 }; },
+    /trunk's top is .* above the waterline/);
+  caught((m) => {
+    const s = part(m, 'outfit-trunk-side-port'), fl = m.parts.find((q) => q.feature === 'floors' && q.kind === 'board');
+    const fx = fl.target.reduce((a, q) => a + q.x, 0) / fl.target.length, w = s.trunk.x1 - s.trunk.x0;
+    s.trunk = { ...s.trunk, x0: fx - w / 2, x1: fx + w / 2 };
+  }, /trunk lands on/, {}, [{ type: 'floors' }]);
+  // A thwart where the mast goes, not taken as the partner.
+  caught((m) => {
+    const mast = part(m, 'outfit-mast'), th = m.parts.find((q) => q.feature === 'thwarts' && q.kind === 'board');
+    const dx = mast.spar.foot.x - th.target.reduce((a, q) => a + q.x, 0) / th.target.length;
+    th.target = th.target.map((q) => ({ ...q, x: q.x + dx }));
+  }, /mast goes through/);
+});
+
+test('rig: a thwart in the mast\'s way is its partner; under a foredeck it gets its own', () => {
+  const r0 = buildModel(rigged(), LAPPED).sources.outfit.rig;
+  const seats = [{ name: 'Mast thwart', x: r0.mastX, height: 14 }, { name: 'Centre thwart', x: 85, height: 14 }];
+  const m = buildModel(outfitted([{ type: 'gunwales' }, { type: 'thwarts', params: { seats } }, { type: 'rig', params: {} }]), LAPPED);
+  const r = m.sources.outfit.rig;
+  assert.equal(r.partner.kind, 'thwart', JSON.stringify(r.partner));
+  assert.ok(!m.parts.some((q) => q.id === 'outfit-mast-partner'));
+  assert.deepEqual(rigFindings(m).map((f) => f.title), []);
+  // Decked over the mast: a partner of its own under the foredeck, and a beam in the way is caught.
+  const d = buildModel(rigged({}, [{ type: 'deck', params: {} }]), LAPPED);
+  const rd = d.sources.outfit.rig;
+  assert.ok(rd.mastX >= d.sources.outfit.deck.xf, 'the mast is under the foredeck');
+  assert.ok(rd.decked && rd.partner.kind === 'board', JSON.stringify(rd.partner));
+  assert.deepEqual(rigFindings(d).filter((f) => f.level === 'error').map((f) => f.title), []);
+  const beam = d.parts.find((q) => q.feature === 'deck' && /outfit-deck-beam/.test(q.id));
+  const dx = rd.mastX - beam.target[0].x;
+  beam.target = beam.target.map((q) => ({ ...q, x: q.x + dx }));
+  assert.ok(rigFindings(d).some((f) => /mast goes through/.test(f.title)), 'beam in the way');
+});
+
+test('daggerboard and rudder: sized from the sail, the board between the floors, the CLR moved with it', () => {
+  const m = buildModel(rigged({}, [{ type: 'floors' }]), LAPPED);
+  const r = m.sources.outfit.rig, b = r.board;
+  close(b.area / IN2_PER_FT2, 0.045 * r.area, 1e-6, 'board 4.5% of the sail');
+  close(b.depth, b.area / b.c, 1e-9);
+  // Its trunk misses every floor (the check agrees), and the CLR is hull and board together.
+  assert.deepEqual(rigFindings(m).filter((f) => f.level === 'error').map((f) => f.title), []);
+  const h = r.clr.hull;
+  close(r.clr.x, (h.x * h.area + b.x * b.area) / (h.area + b.area), 1e-9, 'CLR with the board');
+  assert.ok(r.clr.z < h.z, 'the board pulls the CLR down');
+  for (const id of ['outfit-daggerboard', 'outfit-trunk-side-port', 'outfit-rudder-blade', 'outfit-tiller']) assert.ok(m.parts.some((q) => q.id === id), id);
+  const rud = m.parts.find((q) => q.id === 'outfit-rudder-blade');
+  close(rud.rudder.below * rud.rudder.chord / IN2_PER_FT2, 0.02 * r.area, 0.05, 'rudder about 2% of the sail');
+  const { outfit, parts } = collectParts(rigged({}, [{ type: 'floors' }]), LAPPED);
+  assert.ok(parts.some((q) => q.id === 'outfit-trunk-side') && parts.some((q) => q.id === 'outfit-rudder-cheek'), 'ply parts on the sheets');
+  assert.ok(outfit.hardware.some((h) => /Pintles/.test(h.name)));
+  // Off, they are gone.
+  const bare = buildModel(rigged({ board: false, rudder: false }), LAPPED);
+  assert.ok(!bare.parts.some((q) => /daggerboard|rudder|trunk/.test(q.id)));
+});
+
+test('wind heel: more sail floods sooner; sitting out holds more wind', () => {
+  const curve = Array.from({ length: 19 }, (_, i) => ({ deg: i * 5, gz: 10 * Math.sin((i * 5 * Math.PI) / 180) }));
+  const a = windHeel(curve, 400, { area: 60, arm: 80 }, { lb: 200, d: 24 }, 30);
+  const b = windHeel(curve, 400, { area: 90, arm: 80 }, { lb: 200, d: 24 }, 30);
+  assert.ok(a.toFlood.out > a.toFlood.middle && b.toFlood.middle < a.toFlood.middle);
+  // At the heel it holds in a wind, righting equals heeling.
+  const kt = 8, deg = a.heelAt(kt);
+  assert.ok(deg > 0 && deg < 30);
+  const rm = (400 * 10 * Math.sin((deg * Math.PI) / 180)) / 12;
+  assert.ok(Math.abs(rm - windMoment(kt, 60, 80, deg)) / rm < 0.1, `${rm} vs ${windMoment(kt, 60, 80, deg)}`);
+  // The Float tab reports it.
+  const r = hydroReport(rigged(), LAPPED);
+  assert.ok(r.heel?.wind && r.heel.wind.toFlood.middle > 0, 'wind in the report');
+});
+
+// ─── derived hulls (section 8.1) ─────────────────────────────────────────
+
+import { deriveHull } from '../js/derive.js';
+import { buildSections } from '../js/sections.js';
+
+test('derive: length, beam and depth stretch every offset by their own factors; the drawing stays put', () => {
+  const parent = skiff();
+  const f = { length: 1.2, beam: 1.1, depth: 1.05 };
+  const child = new Project(deriveHull(parent.toJSON(), f));
+  assert.match(child.name, /length \+20%, beam \+10%, depth \+5%/);
+  const a = buildSections(parent).sections, b = buildSections(child).sections;
+  assert.equal(a.length, b.length);
+  a.forEach((s, i) => {
+    close(b[i].x, s.x * f.length, 1e-9, `station ${s.station} x`);
+    assert.equal(b[i].points.length, s.points.length);
+    s.points.forEach((p, j) => {
+      close(b[i].points[j].y, p.y * f.beam, 1e-6, `y at ${s.station}`);
+      close(b[i].points[j].z, p.z * f.depth, 1e-6, `z at ${s.station}`);
+    });
+  });
+  // The traced curves are untouched: still on the drawing.
+  assert.deepEqual(child.curves.map((c) => c.points), parent.curves.map((c) => c.points));
+  // A stretch of 1 is the parent.
+  const same = buildSections(new Project(deriveHull(parent.toJSON(), {}))).sections;
+  a.forEach((s, i) => s.points.forEach((p, j) => { close(same[i].points[j].y, p.y, 1e-9); close(same[i].points[j].z, p.z, 1e-9); }));
+});
+
+test('derive: a parent that planks well gives a child that planks well', () => {
+  const parent = outfitted(ALL_ON);
+  const child = new Project(deriveHull(parent.toJSON(), { length: 1.25, beam: 1.1, depth: 1.1 }));
+  const errs = (p) => fitCheck(buildModel(p, LAPPED)).filter((q) => q.level === 'error').map((q) => q.title);
+  assert.deepEqual(errs(child), errs(parent));
+  // The thwarts move with the hull.
+  const seat = (p) => p.features.find((q) => q.type === 'thwarts').params.seats[0].x;
+  close(seat(child), seat(parent) * 1.25, 1e-9);
+});
+
+// ─── archetypes (section 8.2): A, the flat-bottom skiff and the dory ──────
+
+import { ARCHETYPES, skiffLines } from '../js/archetypes.js';
+import { acrossCentreline, flatBottom, prepareSections } from '../js/cadexport.js';
+
+const polyArea = (P) => Math.abs(P.reduce((s, p, i) => { const q = P[(i + 1) % P.length]; return s + p.u * q.v - q.u * p.v; }, 0)) / 2;
+const ARCH = { scale: 1, plankThickness: 0.375, lap: 0, bottomStrakes: 1, sideStrakes: 1 };
+
+test('across the centreline: a half mirrored about its straight edge, twice the area', () => {
+  // A half bottom: straight centreline edge along u, a curved chine.
+  const half = [];
+  for (let i = 0; i <= 10; i++) half.push({ u: i * 8, v: 0 });
+  for (let i = 10; i >= 0; i--) half.push({ u: i * 8, v: 12 + 6 * Math.sin((Math.PI * i) / 10) });
+  const w = acrossCentreline(half);
+  close(polyArea(w.outline), 2 * polyArea(half), 1e-6, 'area');
+  close(w.width, 2 * 18, 1e-6, 'width');
+  close(w.length, 80, 1e-6, 'length');
+  // No straight run that long: not a bottom half.
+  assert.equal(acrossCentreline(half.map((q) => ({ u: q.u, v: q.v + 0.02 * q.u * q.u / 8 }))), null);
+});
+
+test('archetype A: the flat-bottom skiff lofts, planks and floats; its bottom is one panel', () => {
+  const p = ARCHETYPES.skiff.make({});
+  const half = prepareSections(p, { ...ARCH, plankThickness: 0 }).sections;
+  assert.ok(flatBottom(half), 'flat across');
+  const m = buildModel(p, ARCH);
+  assert.deepEqual(errors(fitCheck(m)).map((f) => f.title), []);
+  const { parts } = collectParts(p, ARCH);
+  const bottoms = parts.filter((q) => q.kind === 'panel' && q.strake === 'bottom');
+  assert.ok(bottoms.length && bottoms.every((q) => q.whole && q.qty === 1), bottoms.map((q) => `${q.name} ${q.qty}`).join(', '));
+  // The whole bottom is as wide as the chine is, both sides.
+  const ln = skiffLines({ ...ARCHETYPES.skiff.defaults });
+  assert.ok(Math.max(...bottoms.map((q) => q.width)) > 2 * ln.chineB(ln.xm) - 2, 'full width');
+  assert.ok(parts.filter((q) => q.kind === 'panel' && q.strake !== 'bottom').every((q) => q.qty === 2), 'sides still a pair');
+  // A V-bottom is not flattened into one.
+  assert.ok(!flatBottom(prepareSections(skiff(), { ...OPTS, plankThickness: 0 }).sections));
+  assert.ok(collectParts(skiff(), OPTS).parts.filter((q) => q.kind === 'panel').every((q) => !q.whole));
+  const r = hydroReport(p, ARCH);
+  assert.ok(r.ready && r.capacity.pounds > 500 && r.heel.gm > 0, 'floats');
+});
+
+test('archetype A: every length offered lofts and planks without an error', () => {
+  for (const [key, a] of Object.entries(ARCHETYPES)) {
+    for (let ft = a.feet[0]; ft <= a.feet[1]; ft += 2) {
+      const p = a.make({}, ft);
+      assert.deepEqual(errors(fitCheck(buildModel(p, ARCH))).map((f) => f.title), [], `${key} ${ft}′`);
+    }
+  }
+});
+
+test('archetype A: the dory is narrower on the bottom and tenderer; both stretch', () => {
+  const sk = hydroReport(ARCHETYPES.skiff.make({}), ARCH), dy = hydroReport(ARCHETYPES.dory.make({}), ARCH);
+  assert.ok(dy.heel.gm < sk.heel.gm, `dory GM ${dy.heel.gm} vs skiff ${sk.heel.gm}`);
+  const long = new Project(deriveHull(ARCHETYPES.dory.make({}).toJSON(), { length: 1.15 }));
+  assert.deepEqual(errors(fitCheck(buildModel(long, ARCH))).map((f) => f.title), []);
+});
