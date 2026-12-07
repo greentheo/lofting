@@ -72,8 +72,20 @@ main { flex: 1; display: flex; min-height: 0; }
 .hint:empty { display: none; }
 
 /* ── side panel ──────────────────────────────────────────────────────── */
+/* The handle between the drawing and the side panel: drag it to widen the panel. */
+.splitter {
+  flex: 0 0 6px; margin: 0 -3px; z-index: 5; cursor: col-resize; position: relative;
+  background: transparent; touch-action: none;
+}
+.splitter::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; background: transparent;
+  transition: background .12s;
+}
+.splitter:hover::after, .splitter.dragging::after { background: var(--accent); }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing canvas, body.resizing iframe { pointer-events: none; }
 .panel {
-  flex: 0 0 372px; background: var(--panel); border-left: 1px solid var(--line);
+  flex: 0 0 var(--panel-w, 372px); background: var(--panel); border-left: 1px solid var(--line);
   display: flex; flex-direction: column; min-height: 0;
   min-width: 0;   /* a flex item grows to its widest table without this */
 }

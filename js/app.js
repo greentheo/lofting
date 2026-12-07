@@ -3133,6 +3133,38 @@ new ResizeObserver(() => {
   else draw();
 }).observe(canvas);
 
+// The side panel's width: dragged on the splitter, kept between visits,
+// double-click for the default. The drawing gives up what the panel takes.
+{
+  const KEY = 'lofting.panelWidth', DEFAULT = 372, MIN = 300;
+  const split = $('#splitter');
+  const clamp = (w) => Math.round(Math.max(MIN, Math.min(window.innerWidth - 320, w)));
+  const set = (w) => { document.documentElement.style.setProperty('--panel-w', `${clamp(w)}px`); };
+  const saved = Number(localStorage.getItem(KEY));
+  if (saved > 0) set(saved);
+  let drag = null;
+  split.addEventListener('pointerdown', (e) => {
+    drag = { x: e.clientX, w: $('.panel').getBoundingClientRect().width };
+    split.setPointerCapture(e.pointerId);
+    split.classList.add('dragging'); document.body.classList.add('resizing');
+    e.preventDefault();
+  });
+  split.addEventListener('pointermove', (e) => { if (drag) set(drag.w + (drag.x - e.clientX)); });
+  const end = () => {
+    if (!drag) return;
+    drag = null;
+    split.classList.remove('dragging'); document.body.classList.remove('resizing');
+    try { localStorage.setItem(KEY, String(Math.round($('.panel').getBoundingClientRect().width))); } catch { /* fine */ }
+  };
+  split.addEventListener('pointerup', end);
+  split.addEventListener('pointercancel', end);
+  split.addEventListener('dblclick', () => {
+    document.documentElement.style.removeProperty('--panel-w');
+    try { localStorage.removeItem(KEY); } catch { /* fine */ }
+  });
+  window.addEventListener('resize', () => { const w = Number(localStorage.getItem(KEY)); if (w > 0) set(w); });
+}
+
 // Deliberate scripting hook: lets the project be driven from the console or a
 // test harness without going through the pointer events.
 window.lofting = {
