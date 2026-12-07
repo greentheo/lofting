@@ -153,6 +153,22 @@ test('panels too long for the stock are split on a station', () => {
   assert.equal(pieces.at(-1).toStation, stations.at(-1));
 });
 
+test('a twisted strip reads the same twist developed from either end', () => {
+  // A plank twisting along its length: its upper edge rolls outboard.
+  const A = [], B = [];
+  for (let i = 0; i <= 8; i++) {
+    // ... and narrowing, with its edges drifting apart along the boat, as a
+    // plank does running into a post: the bays are lopsided, so their two
+    // diagonals disagree by different amounts.
+    const x = i * 12, roll = (i / 8) ** 2 * 1.2, w = 10 - i, lag = i * i * 0.4;
+    A.push({ x, y: 10, z: 0 });
+    B.push({ x: x + lag, y: 10 + w * Math.sin(roll), z: w * Math.cos(roll) });
+  }
+  const fwd = developStrip(A, B), back = developStrip(A.slice().reverse(), B.slice().reverse());
+  assert.ok(fwd.distortion > 0.05, `twisted: ${fwd.distortion}`);
+  near(fwd.distortion, back.distortion, 1e-6, 'either way round');
+});
+
 test('a join two planks down weighs less than one directly below', () => {
   // A straight strip, a rung every 10": from the start only rungs 2 and 3 are in reach.
   const edge = (v) => Array.from({ length: 11 }, (_, i) => ({ u: i * 10, v }));

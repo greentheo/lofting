@@ -381,6 +381,23 @@ function circleIntersect(p0, r0, p1, r1) {
  *   distortion — the worst disagreement between a diagonal on the hull and the
  *   same diagonal in the plane. Small means the strip was nearly developable.
  */
+/**
+ * A bay (a0, b0 one rung; a1, b1 the next) laid flat across the diagonal a0-b1,
+ * both triangles keeping their lengths: how far the other diagonal, b0-a1,
+ * comes out from its length on the hull. Zero for a flat bay.
+ */
+function crossDiagonal(a0, b0, a1, b1) {
+  const L = dist3(a0, b1);
+  if (L < 1e-9) return 0;
+  const put = (d0, d1, side) => {
+    const x = (d0 * d0 - d1 * d1 + L * L) / (2 * L);
+    return { u: x, v: side * Math.sqrt(Math.max(0, d0 * d0 - x * x)) };
+  };
+  const pb = put(dist3(a0, b0), dist3(b1, b0), 1);
+  const pa = put(dist3(a0, a1), dist3(b1, a1), -1);
+  return Math.abs(dist2(pb, pa) - dist3(b0, a1));
+}
+
 export function developStrip(edgeA, edgeB, tip = [], tail = []) {
   const n = Math.min(edgeA.length, edgeB.length);
   if (n < 2) return null;
@@ -410,7 +427,8 @@ export function developStrip(edgeA, edgeB, tip = [], tail = []) {
       const step = { u: a.u - A[0].u, v: a.v - A[0].v };
       const len = Math.hypot(step.u, step.v);
       if (len > 1e-9) fwd = { u: step.u / len, v: step.v / len };
-      const err = Math.abs(dist2(B[0], a) - dist3(edgeB[0], edgeA[1]));
+      const err = Math.max(Math.abs(dist2(B[0], a) - dist3(edgeB[0], edgeA[1])),
+                           crossDiagonal(edgeA[0], edgeB[0], edgeA[1], edgeB[1]));
       perBay.push(err);
       if (err > distortion) { distortion = err; worstBay = i; }
       continue;
@@ -430,8 +448,12 @@ export function developStrip(edgeA, edgeB, tip = [], tail = []) {
     B.push(b);
 
     // This diagonal placed nothing, so how closely it comes out is an honest
-    // measure of how developable the strip really is.
-    const err = Math.abs(dist2(A[i - 1], B[i]) - dist3(edgeA[i - 1], edgeB[i]));
+    // measure of how developable the strip really is. And the bay laid the
+    // other way across, the other diagonal: which one a bay happens to be laid
+    // along must not decide how twisted it reads (the bay at a sternpost read
+    // half as much again as its mirror at the stem).
+    const err = Math.max(Math.abs(dist2(A[i - 1], B[i]) - dist3(edgeA[i - 1], edgeB[i])),
+                         crossDiagonal(edgeA[i - 1], edgeB[i - 1], edgeA[i], edgeB[i]));
     perBay.push(err);
     if (err > distortion) { distortion = err; worstBay = i; }
   }

@@ -865,8 +865,8 @@ function renderCurveList() {
       el('button', { class: 'btn tiny', text: '↧', title: 'Refine every point onto the ink',
         onclick: () => refineCurve(c) }),
       el('button', { class: 'btn tiny danger', text: '✕', title: 'Delete curve',
-        onclick: () => {
-          if (!confirm(`Delete "${c.name}" and its ${c.points.length} points?`)) return;
+        onclick: async () => {
+          if (!await ask(`Delete "${c.name}" and its ${c.points.length} points?`, 'Delete')) return;
           pushUndo(`deleting "${c.name}"`);
           S.project.removeCurve(c.id);
           if (S.activeCurveId === c.id) S.activeCurveId = null;
@@ -1955,7 +1955,7 @@ $('#btn-derive').addEventListener('click', async () => {
     $('#derive-info').textContent = 'All three are 1: that is this hull.';
     return;
   }
-  if (!confirm('Make the new hull? It replaces the open project. This one is saved to a file first.')) return;
+  if (!await ask('Make the new hull? It replaces the open project. This one is saved to a file first.', 'Make it')) return;
   const parent = S.project.toJSON();
   download(`${slug(S.project.name)}.lofting.json`, JSON.stringify(parent), 'application/json');
   await adoptProject(deriveHull(parent, f));
@@ -1968,7 +1968,7 @@ $('#btn-arch').addEventListener('click', async () => {
   const type = $('#in-arch-type').value, ft = Number($('#in-arch-length').value);
   const a = ARCHETYPES[type];
   if (!a || !(ft >= a.feet[0] && ft <= a.feet[1])) { $('#arch-info').textContent = `A ${a?.name.toLowerCase()} from ${a?.feet[0]} to ${a?.feet[1]} feet.`; return; }
-  if (!confirm(`Start a ${ft}′ ${a.name.toLowerCase()}? It replaces the open project. This one is saved to a file first.`)) return;
+  if (!await ask(`Start a ${ft}′ ${a.name.toLowerCase()}? It replaces the open project. This one is saved to a file first.`, 'Start it')) return;
   if (S.project.curves.length) download(`${slug(S.project.name)}.lofting.json`, JSON.stringify(S.project.toJSON()), 'application/json');
   // Shorter or longer, the beam and depth go as the square root: a 10′ skiff is not a scaled-down 14′ one.
   // Stations: the builder's count, or blank for the type's own spacing.
@@ -2053,9 +2053,9 @@ $('#btn-new').addEventListener('click', async () => {
 
   // Discarding a traced plan is not recoverable - the autosave is the only copy
   // unless it was exported - so it is worth naming exactly what goes.
-  if (has.length && !window.confirm(
-    `Start a new project?\n\nThis discards ${has.join(', ')}, and cannot be undone. `
-    + `Use "Save project" first if you want to keep it.`)) return;
+  if (has.length && !await ask(
+    `Start a new project? This discards ${has.join(', ')}, and cannot be undone. `
+    + `Use "Save project" first if you want to keep it.`, 'Discard it')) return;
 
   await startNewProject();
   flashHint('New project — drop a plan image to start.');
@@ -3015,6 +3015,26 @@ function updateReadout(imgPt) {
 }
 
 let hintTimer = null;
+/**
+ * Ask before something that cannot be taken back, in the page itself. The
+ * browser's own confirm() is blocked in some places the app runs (an embedded
+ * pane answers it "no" without showing it), and then the button silently did
+ * nothing. Resolves true for the action, false for Cancel or Escape.
+ */
+function ask(message, okLabel = 'OK') {
+  return new Promise((resolve) => {
+    const dlg = el('dialog', { class: 'ask' },
+      el('p', { text: message }),
+      el('div', { class: 'build-buttons' },
+        el('button', { class: 'btn', text: 'Cancel', onclick: () => dlg.close('no') }),
+        el('button', { class: 'btn primary', text: okLabel, onclick: () => dlg.close('yes') })));
+    dlg.addEventListener('close', () => { resolve(dlg.returnValue === 'yes'); dlg.remove(); });
+    document.body.append(dlg);
+    dlg.showModal();
+    dlg.querySelector('.primary').focus();
+  });
+}
+
 function flashHint(msg) {
   clearTimeout(hintTimer);
   $('#hint').textContent = msg;

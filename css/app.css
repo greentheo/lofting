@@ -373,3 +373,11 @@ table.tank-grid td.cell:hover { border-color: var(--accent); }
 .fv-slider { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
 .fv-slider input { flex: 1; }
 .fv-deg { min-width: 2.5em; color: var(--ink); }
+
+/* In-page confirmation (ask() in app.js) */
+dialog.ask { background: var(--panel, #1b1f24); color: inherit; border: 1px solid var(--accent); border-radius: var(--radius, 6px);
+  padding: 14px 16px; max-width: 420px; font-size: 13px; }
+dialog.ask::backdrop { background: rgba(0, 0, 0, 0.45); }
+dialog.ask p { margin: 0 0 12px; line-height: 1.4; }
+dialog.ask .build-buttons { justify-content: flex-end; gap: 8px; }
+dialog.ask .btn { flex: 0 0 auto; width: auto; min-width: 80px; }
