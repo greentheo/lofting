@@ -58,7 +58,8 @@ function along(pts, key, val, at) {
  */
 export function hullQuery(planked, opts = {}) {
   const plank = opts.plankShown ?? DEFAULT_PLANK;
-  const aft = planked.find((s) => s.station === 'TRANSOM') || null;
+  // The transom, or a double-ender's sternpost.
+  const aft = planked.find((s) => s.station === 'TRANSOM' || s.station === 'STERNPOST') || null;
   const fore = planked.find((s) => s.station === 'STEM') || null;
   const inner = planked.filter((s) => s !== aft && s !== fore && s.points.length >= 2)
     .slice().sort((a, b) => a.x - b.x);
@@ -87,10 +88,18 @@ export function hullQuery(planked, opts = {}) {
     return along(P, 'z', 'y', z);
   };
 
+  /** A section's half-breadth above its top, along its top run carried up (a few inches at most). */
+  const sideAbove = (P, z) => {
+    const pts = P.slice().sort((a, b) => a.z - b.z);
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    if (!a || z < b.z || z > b.z + 4 || b.z - a.z < 1e-9) return null;
+    return Math.abs(b.y) + ((z - b.z) / (b.z - a.z)) * (Math.abs(b.y) - Math.abs(a.y));
+  };
+
   /** Inside half-breadth at (x, z), or null where (x, z) is outside the boat. */
   function breadthAt(x, z) {
     // The stations bracketing x, with the ends standing where they are at z.
-    const rows = inner.map((s) => ({ x: s.x, b: sectionBreadth(s.points, z) }));
+    const rows = inner.map((s) => ({ x: s.x, b: sectionBreadth(s.points, z), s }));
     if (aft) { const xa = endX(aft, z); if (xa != null) rows.unshift({ x: xa, b: endY(aft, z) }); }
     if (fore) { const xf = endX(fore, z); if (xf != null) rows.push({ x: xf, b: endY(fore, z) }); }
     rows.sort((a, b) => a.x - b.x);
@@ -98,9 +107,18 @@ export function hullQuery(planked, opts = {}) {
     for (let i = 0; i + 1 < rows.length; i++) {
       const a = rows[i], c = rows[i + 1];
       if (x >= a.x && x <= c.x) {
-        if (a.b == null || c.b == null) return null;
+        let ab = a.b, cb = c.b;
+        // Where the sheer climbs steeply, a height just under it here can be
+        // over the top of the lower section either side. Still in the boat: so
+        // carry that section's side on up, along its top run, rather than
+        // calling the point outside (an inwale then hung plumb, off the planks).
+        if ((ab == null || cb == null) && z <= along(sheer, 'x', 'z', x) + 1e-6) {
+          if (ab == null && a.s) ab = sideAbove(a.s.points, z);
+          if (cb == null && c.s) cb = sideAbove(c.s.points, z);
+        }
+        if (ab == null || cb == null) return null;
         const t = c.x - a.x < 1e-12 ? 0 : (x - a.x) / (c.x - a.x);
-        return lerp(a.b, c.b, t);
+        return lerp(ab, cb, t);
       }
     }
     return rows[rows.length - 1].b;

@@ -487,7 +487,8 @@ export function createViewer(host, cb = {}) {
     for (let i = 0; i < n; i++) {
       let c = entry.color;
       // Rungs first (edge A then B), then the tip, which takes the last rung's.
-      if (vals) c = heatColor(vals[i < 2 * m ? i % m : m - 1]);
+      // (A tail round a sternpost comes after the tip, and takes the first rung's.)
+      if (vals) c = heatColor(vals[i < 2 * m ? i % m : i < 2 * m + (part.tip || 0) ? m - 1 : 0]);
       col.setXYZ(i, c.r, c.g, c.b);
       col.setXYZ(n + i, c.r, c.g, c.b);
     }

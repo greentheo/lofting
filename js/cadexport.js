@@ -649,7 +649,7 @@ export function sectionsCsv(prepared, unitMode, scale) {
 
 /** Is the hull flat across the bottom: centreline to chine level at every station? */
 export function flatBottom(sections, maxDeg = 2) {
-  const inner = sections.filter((q) => q.station !== 'TRANSOM' && q.station !== 'STEM' && q.points.length >= 3);
+  const inner = sections.filter((q) => !['TRANSOM', 'STERNPOST', 'STEM'].includes(q.station) && q.points.length >= 3);
   if (inner.length < 2) return false;
   return inner.every((q) => {
     const c = q.points[0], k = q.points.find((p) => p.knuckle);

@@ -532,6 +532,17 @@ existing nest unchanged.
    centreline (`acrossCentreline` in `cadexport.js`). B is the derive tool on
    the Pooduck (8.1).
 
+   **Built 2026-12-07: C**, the færing (`faering()` in `js/archetypes.js`):
+   four broad lapstrakes on a keel, stem and **sternpost**. A profile curve
+   named `Sternpost` makes the aft end a post: derived like the stem
+   (followFace, bearding forward), planks fanned round it (`tail` in
+   `developStrip`, first bay laid across the other diagonal so the fan hinges
+   on rung 1's upper corner), a sternpost backbone timber, the stem-fit check
+   run at both ends. Clean of build errors at 14–22′. What it reports is
+   real: the broad planks twist about ¼–⅓″ in the post's bay, and the keel
+   timber sits about ⅝″ into the garboard's V. Frames fitted to the planked
+   shell (rule 6) are still to do.
+
    Suggested order: **B → A → C → D → E**.
    - B already works.
    - A is one change away.

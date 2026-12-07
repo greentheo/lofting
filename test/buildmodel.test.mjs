@@ -1744,6 +1744,33 @@ test('rig: a thwart in the mast\'s way is its partner; under a foredeck it gets 
   assert.ok(rigFindings(d).some((f) => /mast goes through/.test(f.title)), 'beam in the way');
 });
 
+test('the trunk logs lie outboard of the trunk sides, both sides, clear of the slot', () => {
+  const p = ARCHETYPES.dory.make({});
+  p.features.push({ type: 'rig', enabled: true, params: {} });
+  const m = buildModel(p, ARCH);
+  const ys = (id) => m.parts.find((q) => q.id === id).rails.flat().map((q) => q.y);
+  const side = (id) => m.parts.find((q) => q.id === id).target.map((q) => q.y)[0];
+  for (const [s, k] of [[1, 'port'], [-1, 'stbd']]) {
+    const face = Math.abs(side(`outfit-trunk-side-${k}`));
+    for (const y of ys(`outfit-trunk-log-${k}`)) assert.ok(s * y >= face - 1e-9, `${k} log at y ${y.toFixed(2)}, side face ${face.toFixed(2)}`);
+  }
+});
+
+test('the rudder hangs outside a raked transom, parallel to its face', () => {
+  const p = ARCHETYPES.dory.make({});
+  p.features.push({ type: 'rig', enabled: true, params: {} });
+  const m = buildModel(p, ARCH);
+  const tr = m.sources.ends.aft.points.slice().sort((a, b) => a.z - b.z);
+  const lo = tr[0], hi = tr.at(-1);
+  assert.ok(lo.x - hi.x > 4, 'the dory transom is raked');
+  const xAt = (z) => lo.x + ((z - lo.z) / (hi.z - lo.z)) * (hi.x - lo.x);
+  for (const id of ['outfit-rudder-blade', 'outfit-rudder-cheek-port', 'outfit-rudder-cheek-stbd']) {
+    const q = m.parts.find((r) => r.id === id);
+    assert.ok(q, id);
+    for (const t of q.target) assert.ok(xAt(t.z) - t.x > 0.9, `${id} at z ${t.z.toFixed(1)}: ${(xAt(t.z) - t.x).toFixed(2)} aft of the transom`);
+  }
+});
+
 test('daggerboard and rudder: sized from the sail, the board between the floors, the CLR moved with it', () => {
   const m = buildModel(rigged({}, [{ type: 'floors' }]), LAPPED);
   const r = m.sources.outfit.rig, b = r.board;
@@ -1872,5 +1899,48 @@ test('archetype A: the dory is narrower on the bottom and tenderer; both stretch
   assert.ok(dy.heel.gm < sk.heel.gm, `dory GM ${dy.heel.gm} vs skiff ${sk.heel.gm}`);
   const long = new Project(deriveHull(ARCHETYPES.dory.make({}).toJSON(), { length: 1.15 }));
   assert.deepEqual(errors(fitCheck(buildModel(long, ARCH))).map((f) => f.title), []);
+});
+
+test('archetype C: the færing ends on a sternpost - planks fanned round it, a timber cut for it, no transom', () => {
+  const p = ARCHETYPES.faering.make({});
+  const m = buildModel(p, ARCH);
+  const { ends, planking } = m.sources;
+  assert.equal(ends.aft?.station, 'STERNPOST');
+  assert.ok(ends.aft.post, 'a pointed aft end');
+  assert.ok(!m.parts.some((q) => /transom/i.test(q.name)), m.parts.filter((q) => /transom/i.test(q.name)).map((q) => q.name).join());
+  assert.ok(m.parts.some((q) => q.kind === 'backbone' && q.key === 'sternpost'), 'a sternpost timber');
+  assert.equal(planking.strakes.length, 4);
+  for (const st of planking.strakes) assert.ok(st.tail?.length && st.tip?.length, `${st.name}: tail ${st.tail?.length}, tip ${st.tip?.length}`);
+  // The first piece of each plank carries the curved end round the post.
+  for (const st of planking.strakes) {
+    const first = planking.panels.find((q) => q.strake === st.name && q.range[0] === 0);
+    assert.ok(first.tail.length, `${first.name} cut round the post`);
+  }
+  assert.deepEqual(errors(fitCheck(m)).map((f) => f.title), []);
+  assert.ok(!fitCheck(m).some((f) => /short of the sternpost/.test(f.title)));
+  // Cut straight across the post instead, the planks would stop short of it - and the check says so.
+  for (const st of planking.strakes) st.tail = [];
+  assert.ok(fitCheck(m).some((f) => /short of the sternpost/.test(f.title)), 'the gap is caught');
+});
+
+test('archetype C: the developed fan round the post keeps every length it has on the hull', () => {
+  const m = buildModel(ARCHETYPES.faering.make({}), ARCH);
+  const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), d2 = (a, b) => Math.hypot(a.u - b.u, a.v - b.v);
+  for (const part of m.parts.filter((q) => q.kind === 'panel' && q.tail && q.side === 'port')) {
+    for (const [a, b, c] of part.tris) {
+      for (const [i, j] of [[a, b], [b, c], [c, a]]) {
+        const e = Math.abs(d2(part.flat[i], part.flat[j]) - d3(part.target[i], part.target[j]));
+        if (i >= 2 * part.rungs + part.tip || j >= 2 * part.rungs + part.tip) assert.ok(e < 1e-6, `${part.name} edge ${i}-${j} off by ${e}`);
+      }
+    }
+  }
+});
+
+test('archetype C: it floats, and the float sees the sternpost as the aft end', () => {
+  const r = hydroReport(ARCHETYPES.faering.make({}), ARCH, { crew: 300 });
+  assert.ok(r.ready, r.why);
+  assert.ok(r.trimLoaded.freeboard > 6, `freeboard ${r.trimLoaded.freeboard}`);
+  assert.ok(Math.abs(r.trimLoaded.trimDeg) < 1, `trim ${r.trimLoaded.trimDeg}° - a double-ender, near level`);
+  assert.ok(r.heel.gm > 0, `GM ${r.heel.gm}`);
 });
 

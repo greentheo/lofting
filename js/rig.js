@@ -434,7 +434,8 @@ export function buildFoils(ctx) {
         trunk: { x0, x1, z0: hog, z1: top }, notes: [`${layers} × ${fmtIn(ply)} ply, ${fmtIn(x1 - x0)} × ${fmtIn(H)}`] });
       out.model.push({ id: `outfit-trunk-log-${s > 0 ? 'port' : 'stbd'}`, kind: 'stick', outfit: true, feature: 'rig', step: 'trunk',
         name: `Trunk log (${s > 0 ? 'port' : 'starboard'})`, material: 'timber',
-        rails: boxX(x0 - 0.5, x1 + 0.5, s > 0 ? y1 : y1 - s * LOG, s > 0 ? y1 + LOG : y1, hog, hog + LOG), notes: ['bedded and bolted through the hog'] });
+        // Outboard of its side, each way: port from the side out to +y, starboard out to -y.
+        rails: boxX(x0 - 0.5, x1 + 0.5, s > 0 ? y1 : y1 - LOG, s > 0 ? y1 + LOG : y1, hog, hog + LOG), notes: ['bedded and bolted through the hog'] });
     }
     out.sheet.push({ id: 'outfit-trunk-side', kind: 'outfit', name: 'Daggerboard trunk side', qty: 2 * layers,
       outline: [{ u: 0, v: 0 }, { u: x1 - x0, v: 0 }, { u: x1 - x0, v: H }, { u: 0, v: H }], length: x1 - x0, width: H,
@@ -467,15 +468,20 @@ export function buildFoils(ctx) {
     const cr = Math.round(Math.sqrt(Ar / RUDDER.aspect) * 4) / 4;
     const below = Ar / cr;                                     // below the waterline
     const cheekTop = hi.z + 3, cheekBot = design.T - 2;
-    const le = Math.min(xAt(design.T), xAt(cheekBot)) - 1.5;   // the leading edge, clear of the transom
+    // Hung on the transom face: the pintles' line runs parallel to the
+    // transom, an inch and a half off it, so the rudder rakes with it. Hung
+    // plumb from where the transom meets the water, a raked transom leans
+    // back over the cheeks and the head of the blade - they were inside it.
+    const le = xAt(design.T) - 1.5;                            // the leading edge, at the waterline
+    const hang = (q) => ({ ...q, x: q.x + xAt(q.z) - xAt(design.T) });
     const cheekLen = cr * 0.75;
     const blade = [{ x: le, z: cheekBot + 4 }, { x: le, z: design.T - below }, { x: le - cr, z: design.T - below + 2 },
-                   { x: le - cr * 0.75, z: cheekBot + 4 }];
+                   { x: le - cr * 0.75, z: cheekBot + 4 }].map(hang);
     out.model.push({ id: 'outfit-rudder-blade', kind: 'board', outfit: true, feature: 'rig', step: 'rig', name: 'Rudder blade',
       material: 'timber', flat: blade.map((q) => ({ u: q.x, v: q.z })), target: blade.map((q) => ({ x: q.x, y: -RUDDER.t / 2, z: q.z })),
       thickness: RUDDER.t, toward: { x: 0, y: 1, z: 0 }, rudder: { below, chord: cr, bottom: design.T - below },
       notes: [`${fmtIn(cr)} chord, ${fmtIn(below)} below the waterline`] });
-    const ch = [{ x: le + 0.5, z: cheekBot }, { x: le + 0.5, z: cheekTop }, { x: le - cheekLen, z: cheekTop }, { x: le - cheekLen, z: cheekBot }];
+    const ch = [{ x: le + 0.5, z: cheekBot }, { x: le + 0.5, z: cheekTop }, { x: le - cheekLen, z: cheekTop }, { x: le - cheekLen, z: cheekBot }].map(hang);
     for (const s of [1, -1]) {
       out.model.push({ id: `outfit-rudder-cheek-${s > 0 ? 'port' : 'stbd'}`, kind: 'board', outfit: true, feature: 'rig', step: 'rig',
         name: `Rudder cheek (${s > 0 ? 'port' : 'starboard'})`, material: 'ply', flat: ch.map((q) => ({ u: q.x, v: q.z })),
@@ -483,11 +489,13 @@ export function buildFoils(ctx) {
         notes: ['½″ ply, a spacer between at the leading edge'] });
     }
     const tl = Math.min(48, Math.max(30, 0.3 * (hq.xMax - hq.xMin)));
+    const head = hang({ x: le - cheekLen / 2, z: cheekTop - 1 });
     out.model.push({ id: 'outfit-tiller', kind: 'stick', outfit: true, feature: 'rig', step: 'rig', name: 'Tiller', material: 'timber',
-      rails: bar({ x: le - cheekLen / 2, y: 0, z: cheekTop - 1 }, { x: le - cheekLen / 2 + tl, y: 0, z: cheekTop + 4 }, 1.25),
+      rails: bar({ x: head.x, y: 0, z: head.z }, { x: head.x + tl, y: 0, z: cheekTop + 4 }, 1.25),
       notes: [`${fmtIn(tl)}, through the cheeks' head`] });
     out.sheet.push({ id: 'outfit-rudder-cheek', kind: 'outfit', name: 'Rudder cheek', qty: 2,
-      outline: ch.map((q) => ({ u: q.x - (le - cheekLen), v: q.z - cheekBot })), length: cheekLen + 0.5, width: cheekTop - cheekBot,
+      outline: ch.map((q) => ({ u: q.x - Math.min(...ch.map((c) => c.x)), v: q.z - cheekBot })),
+      length: Math.max(...ch.map((c) => c.x)) - Math.min(...ch.map((c) => c.x)), width: cheekTop - cheekBot,
       note: '½″ ply (or two layers of the plank ply); bored for the pivot bolt and the gudgeons', marks: [] });
     out.stock.push({ name: 'Rudder blade stave', t: RUDDER.t, w: 3.5, length: below + (design.T - cheekBot) + 6, qty: Math.ceil(cr / 3.25),
       group: 'rig', note: `edge-glued to ${fmtIn(cr)}, foil-shaped; kicks up on a bolt through the cheeks` });

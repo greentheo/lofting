@@ -19,6 +19,9 @@ export const BACKBONE = [
     note: 'centreline timber - the rocker curve, seen true in the profile' },
   { key: 'stem', test: /^stem|stempost/i, up: false,
     note: 'centreline timber - true shape, no expansion needed' },
+  // A double-ender's aft end: a stem at the other end of the boat.
+  { key: 'sternpost', test: /stern\s*-?post/i, up: false,
+    note: 'centreline timber - the aft end of a double-ender, true shape' },
 ];
 
 /** Unit normal at each point of a polyline, pointing left of travel. */

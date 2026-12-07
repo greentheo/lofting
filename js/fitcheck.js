@@ -348,7 +348,7 @@ function checkMouldsInside(model, say, fmt, tol) {
       return P[P.length - 1].x;
     };
   };
-  for (const [end, sign, word] of [[ends.aft, -1, 'transom'], [ends.forward, 1, 'stem']]) {
+  for (const [end, sign, word] of [[ends.aft, -1, ends.aft?.post ? 'sternpost' : 'transom'], [ends.forward, 1, 'stem']]) {
     if (!end) continue;
     const xAt = along(end.points);
     const out = [];
@@ -457,9 +457,17 @@ function checkTimberJoins(model, say, fmt, tol) {
 // the middle. The stem timber is made by backbone.js from the traced line; the
 // plank ends by the planking from the landings. Two paths, one edge.
 function checkStemFit(model, say, fmt, tol) {
-  const stem = model.parts.filter((p) => p.kind === 'backbone' && p.key === 'stem');
   const { planking, ends } = model.sources;
-  if (!stem.length || !planking || !ends.forward) return;
+  // The stem, and a double-ender's sternpost: the same rabbet at each end.
+  for (const [key, end, word] of [['stem', ends.forward, 'stem'], ['sternpost', ends.aft?.post ? ends.aft : null, 'sternpost']]) {
+    if (end) checkPostFit(model, say, fmt, tol, key, word, planking);
+  }
+}
+
+function checkPostFit(model, say, fmt, tol, key, word, planking) {
+  const stem = model.parts.filter((p) => p.kind === 'backbone' && p.key === key);
+  if (!stem.length || !planking) return;
+  const aftEnd = key === 'sternpost';
   // The stem timber's outer edge is the traced line itself - the first half
   // of its outline, before the offset comes back along the other side.
   const edge = stem.flatMap((p) => p.target.slice(0, Math.floor(p.target.length / 2)));
@@ -480,7 +488,8 @@ function checkStemFit(model, say, fmt, tol) {
   for (const s of planking.strakes) {
     // The plank's forward end, as the panel is cut: last rung, plus whatever
     // points the end follows between its two landings.
-    const end = [s.edges[0].at(-1), ...(s.tip || []), s.edges[1].at(-1)];
+    const end = aftEnd ? [s.edges[0][0], ...(s.tail || []), s.edges[1][0]]
+      : [s.edges[0].at(-1), ...(s.tip || []), s.edges[1].at(-1)];
     let worst = 0, at = null;
     for (let i = 0; i + 1 < end.length; i++) {
       for (let k = 1; k < 8; k++) {
@@ -494,10 +503,10 @@ function checkStemFit(model, say, fmt, tol) {
       }
     }
     if (worst <= Math.max(tol, 0.0625)) continue;
-    const last = planking.stations.length - 1;
+    const last = aftEnd ? 0 : planking.stations.length - 1;
     say({ check: 'stem', level: worst > 0.25 ? 'error' : 'warn', size: worst,
-      title: `The "${s.name}" plank stops ${fmt(worst)} short of the stem`,
-      text: `The plank's forward end runs straight from one landing to the next, but the stem `
+      title: `The "${s.name}" plank stops ${fmt(worst)} short of the ${word}`,
+      text: `The plank's ${aftEnd ? 'aft' : 'forward'} end runs straight from one landing to the next, but the ${word} `
         + `between them curves away from it — round the forefoot most of all — leaving a gap of up to `
         + `${fmt(worst)} between the plank and the stem.`,
       at, parts: [stem[0].id, ...piecesAt(model, s.name, last)] });
@@ -542,13 +551,13 @@ function checkLaps(model, say, fmt, tol) {
       at: lower.edges[1][w.i], parts: ids });
   }
 
-  for (const [end, idx, where] of [[ends.forward, names.length - 1, 'stem'], [ends.aft, 0, 'transom']]) {
+  for (const [end, idx, where] of [[ends.forward, names.length - 1, 'stem'], [ends.aft, 0, ends.aft?.post ? 'sternpost' : 'transom']]) {
     if (!end) continue;
     const s = S[Math.min(1, S.length - 1)];
     say({ check: 'laps', level: 'note', size: lap,
       title: `Gain the laps at the ${where}`,
       text: `Every plank still has its full ${fmt(lap)} lap when it reaches the ${where}, so the planks `
-        + `arrive two thicknesses deep where the ${where === 'stem' ? 'rabbet' : 'transom edge'} expects `
+        + `arrive two thicknesses deep where the ${where === 'transom' ? 'transom edge' : 'rabbet'} expects `
         + `one. Lapstrake planks are GAINED there: the lap is bevelled away to nothing over the last `
         + `foot or so, so the planks finish flush.`,
       at: s.edges[0][idx], parts: S.flatMap((q) => piecesAt(model, q.name, idx)) });

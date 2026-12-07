@@ -34,14 +34,27 @@ const SIDES = [{ side: 'port', sign: 1 }, { side: 'stbd', sign: -1 }];
  * (A[m-1], B[m-2], P1), (P1, B[m-2], P2) ... (Pk, B[m-2], B[m-1]). Each
  * shares an edge with the one before, so the panel still folds as one chain.
  */
-export function tipTriangles(m, k) {
+export function tipTriangles(m, k, t = 0) {
   const tris = stripTriangles(m);
-  if (!k || m < 2) return tris;
-  tris.pop();
-  const hub = m + m - 2;
-  let prev = m - 1;
-  for (let j = 0; j < k; j++) { tris.push([prev, hub, 2 * m + j]); prev = 2 * m + j; }
-  tris.push([prev, hub, 2 * m - 1]);
+  if (m < 2) return tris;
+  if (k) {
+    tris.pop();
+    const hub = m + m - 2;
+    let prev = m - 1;
+    for (let j = 0; j < k; j++) { tris.push([prev, hub, 2 * m + j]); prev = 2 * m + j; }
+    tris.push([prev, hub, 2 * m - 1]);
+  }
+  // Round a sternpost: the first bay across the other diagonal, (A0, B1, A1),
+  // and a fan from B1 round the tail points to B0 - the tail's points follow
+  // the tip's in the vertex list.
+  if (t) {
+    tris.splice(0, 2);
+    const hub = m + 1, fan = [];
+    let prev = 0;
+    for (let j = 0; j < t; j++) { fan.push([prev, hub, 2 * m + k + j]); prev = 2 * m + k + j; }
+    fan.push([prev, hub, m]);
+    tris.unshift(...fan.reverse(), [0, hub, 1]);
+  }
   return tris;
 }
 
@@ -250,11 +263,14 @@ export function buildModel(project, opts = {}) {
       // tip points follow the two edges, and the last triangle of the strip
       // becomes a fan round them (see developStrip).
       const tip = r1 === s.edges[0].length - 1 && p.tip?.length && s.tip?.length === p.tip.length ? p.tip : [];
-      const flat = [...p.edgeA, ...p.edgeB, ...tip].map((q) => ({ u: q.u, v: q.v }));
-      const tris = tipTriangles(m, tip.length);
-      // The panel's boundary, once round: lower edge, the tip, upper edge back.
+      const tail = r0 === 0 && p.tail?.length && s.tail?.length === p.tail.length ? p.tail : [];
+      const flat = [...p.edgeA, ...p.edgeB, ...tip, ...tail].map((q) => ({ u: q.u, v: q.v }));
+      const tris = tipTriangles(m, tip.length, tail.length);
+      // The panel's boundary, once round: lower edge, the tip, upper edge back,
+      // the tail (round a sternpost) down to where it started.
       const loop = [...Array(m).keys(), ...tip.map((_, j) => 2 * m + j),
-                    ...Array.from({ length: m }, (_, i) => 2 * m - 1 - i)];
+                    ...Array.from({ length: m }, (_, i) => 2 * m - 1 - i),
+                    ...tail.map((_, j) => 2 * m + tip.length + tail.length - 1 - j)];
       // Only the real stations get a line across the panel; the rungs between
       // them are there to fair it.
       const rungStations = stationNames.slice(r0, r1 + 1)
@@ -270,8 +286,9 @@ export function buildModel(project, opts = {}) {
           notes: [(p.from && p.to ? `${p.from} to ${p.to}` : ''),
                   `stations ${p.fromStation}–${p.toStation}`, side === 'port' ? 'port' : 'starboard']
             .filter(Boolean),
-          flat, target: [...edge(0), ...edge(1), ...(tip.length ? s.tip : []).map((q) => ({ x: q.x, y: sign * q.y, z: q.z }))],
-          tris, loop, tip: tip.length,
+          flat, target: [...edge(0), ...edge(1), ...(tip.length ? s.tip : []), ...(tail.length ? s.tail : [])]
+            .map((q, k) => (k < 2 * m ? q : { x: q.x, y: sign * q.y, z: q.z })),
+          tris, loop, tip: tip.length, tail: tail.length,
           thickness: plankShown, nominal: !(settings.plankThickness > 0),
           // Per rung, so the misfit can be painted where it is.
           bayMisfit: Array.from({ length: m }, (_, i) => {

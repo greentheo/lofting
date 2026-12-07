@@ -201,7 +201,7 @@ export function hullSections(project, settings = {}) {
     .filter((q) => q.points.length >= 2)
     .map((q) => ({
       x: q.x,
-      end: q.station === 'TRANSOM' ? 'aft' : q.station === 'STEM' ? 'fore' : null,
+      end: q.station === 'TRANSOM' || q.station === 'STERNPOST' ? 'aft' : q.station === 'STEM' ? 'fore' : null,
       points: q.points.map((p) => ({ x: p.x, y: Math.abs(p.y), z: p.z })),
     }));
 }

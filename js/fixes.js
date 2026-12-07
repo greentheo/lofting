@@ -207,7 +207,7 @@ function stationBetween(project, from, to, model) {
     // further out stands past the end at the keel - the planking cannot be
     // divided through it, and the trial found exactly that.
     const end = model?.sources?.ends;
-    const e = /TRANSOM/i.test(name) ? end?.aft : /STEM/i.test(name) ? end?.forward : null;
+    const e = /TRANSOM|STERNPOST/i.test(name) ? end?.aft : /STEM/i.test(name) ? end?.forward : null;
     if (!e) return null;
     const xs = e.points.map((q) => q.x / scale);
     return e === end.aft ? Math.max(...xs) : Math.min(...xs);

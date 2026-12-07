@@ -359,7 +359,7 @@ export function deriveTransomEdge(project, opts = {}) {
  * the inside of the planking meets the stem; exact where the planks meet the
  * stem square, a little short of it at a fine entry.
  */
-function bearding(pts, face, t) {
+function bearding(pts, face, t, dir = 1) {
   if (!face?.length || face.length < 2) return pts;
   const F = face.slice().sort((a, b) => a.z - b.z);
   return pts.map((p) => {
@@ -368,8 +368,9 @@ function bearding(pts, face, t) {
     if (i < 0) i = F.length - 1;
     const a = F[i - 1], b = F[i];
     const dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz) || 1;
-    // Tangent taken upward; (-dz, dx) is then the side aft of the line.
-    return { ...p, x: p.x - (dz / L) * t, z: p.z + (dx / L) * t, y: Math.max(0, p.y) };
+    // Tangent taken upward; (-dz, dx) is then the side aft of the line - into
+    // the boat at the stem. At a sternpost (dir -1) into the boat is forward.
+    return { ...p, x: p.x - dir * (dz / L) * t, z: p.z + dir * (dx / L) * t, y: Math.max(0, p.y) };
   });
 }
 
@@ -419,13 +420,21 @@ function followFace(pts, face) {
  *
  * @returns {{aft, forward, warnings}} either may be null
  */
+/** A double-ender's aft end, traced in the profile. */
+export const STERNPOST = /stern\s*-?post/i;
+
 export function endSections(project, opts = {}) {
   const { scale = 1, plankThickness = 0 } = opts;
   const warnings = [];
   const out = { aft: null, forward: null, warnings };
 
-  for (const [end, name, station] of [['aft', /transom/i, 'TRANSOM'],
+  // A double-ender's aft end is a sternpost: a stem at the other end, with
+  // the planks running into its rabbet the same way.
+  const profile = project.views.find((v) => v.type === 'profile');
+  const post = !!profile && project.curvesFor(profile.id).some((c) => STERNPOST.test(c.name) && c.points.length >= 2);
+  for (const [end, name, station] of [post ? ['aft', STERNPOST, 'STERNPOST'] : ['aft', /transom/i, 'TRANSOM'],
                                       ['forward', /^stem|stempost/i, 'STEM']]) {
+    const pointed = end === 'forward' || post;
     const { points, warnings: w, face } = deriveTransomEdge(project, { scale, name });
     if (points.length < 2) continue;
     for (const t of w) warnings.push(t);
@@ -439,7 +448,7 @@ export function endSections(project, opts = {}) {
     if (Math.abs(pts[0].y) > 1e-6) {
       pts.unshift({ ...pts[0], y: 0, label: `${station} foot`, knuckle: false, source: 'centreline' });
     }
-    if (end === 'forward') pts = followFace(pts, face);
+    if (pointed) pts = followFace(pts, face);
 
     // The plank offset applies here as it does at a station: these are
     // mould-side lines, and offsetSection carries each point's x through.
@@ -452,7 +461,7 @@ export function endSections(project, opts = {}) {
     // inside of the planking meets the stem one plank thickness in from the
     // stem line, in the profile: that is the bearding line.
     const offset = !plankThickness ? pts
-      : end === 'forward' ? bearding(pts, face, plankThickness)
+      : pointed ? bearding(pts, face, plankThickness, end === 'forward' ? 1 : -1)
         : offsetSection(pts, plankThickness);
     const xs = offset.map((p) => p.x);
     out[end] = {
@@ -460,6 +469,7 @@ export function endSections(project, opts = {}) {
       x: end === 'aft' ? Math.min(...xs) : Math.max(...xs),
       points: offset,
       end,
+      ...(pointed ? { post: true } : {}),
     };
   }
   return out;

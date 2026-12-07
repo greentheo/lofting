@@ -285,6 +285,8 @@ export function buildStrakes(preparedSections, opts = {}) {
         name: count === 1 ? region : `${region}-${k + 1}`,
         region, index: k, edges, landings, rungs,
         tip: stemTip(usable[usable.length - 1], edges[0].at(-1), edges[1].at(-1)),
+        // A double-ender's planks end on the sternpost the same way.
+        tail: stemTip(usable[0], edges[0][0], edges[1][0], 'aft'),
         from: perStation[0][r].from, to: perStation[0][r].to,
       });
     }
@@ -306,8 +308,8 @@ export function buildStrakes(preparedSections, opts = {}) {
  * these are the stem section's own points between the two landings, lowest
  * first, and the panel is developed out to them.
  */
-function stemTip(section, lo, hi) {
-  if (!section || section.end !== 'forward') return [];
+function stemTip(section, lo, hi, end = 'forward') {
+  if (!section || section.end !== end || (end === 'aft' && !section.post)) return [];
   const P = section.points.map((p) => ({ x: p.x ?? section.x, y: p.y, z: p.z }));
   // Where each landing lies along the section, as segment index + fraction.
   // Along the section, not by height: offset for plank thickness, a stem
@@ -379,7 +381,7 @@ function circleIntersect(p0, r0, p1, r1) {
  *   distortion — the worst disagreement between a diagonal on the hull and the
  *   same diagonal in the plane. Small means the strip was nearly developable.
  */
-export function developStrip(edgeA, edgeB, tip = []) {
+export function developStrip(edgeA, edgeB, tip = [], tail = []) {
   const n = Math.min(edgeA.length, edgeB.length);
   if (n < 2) return null;
 
@@ -397,6 +399,22 @@ export function developStrip(edgeA, edgeB, tip = []) {
   const notes = [];
 
   for (let i = 1; i < n; i++) {
+    // Against a sternpost the first bay is laid the other way across - upper
+    // corner first, from the end rung - so the fan round the post can hinge on
+    // the first rung's upper corner, as the stem's hinges on the last.
+    if (i === 1 && tail.length) {
+      const b = solve(B[0], dist3(edgeB[0], edgeB[1]), A[0], dist3(edgeA[0], edgeB[1]), B[0], fwd);
+      const a = b && solve(A[0], dist3(edgeA[0], edgeA[1]), b, dist3(edgeB[1], edgeA[1]), A[0], fwd);
+      if (!a || !b) { notes.push('could not lay down station 1'); break; }
+      A.push(a); B.push(b);
+      const step = { u: a.u - A[0].u, v: a.v - A[0].v };
+      const len = Math.hypot(step.u, step.v);
+      if (len > 1e-9) fwd = { u: step.u / len, v: step.v / len };
+      const err = Math.abs(dist2(B[0], a) - dist3(edgeB[0], edgeA[1]));
+      perBay.push(err);
+      if (err > distortion) { distortion = err; worstBay = i; }
+      continue;
+    }
     const a = solve(A[i - 1], dist3(edgeA[i - 1], edgeA[i]),
                     B[i - 1], dist3(edgeB[i - 1], edgeA[i]), A[i - 1], fwd);
     if (!a) { notes.push(`could not lay down station ${i}`); break; }
@@ -448,6 +466,29 @@ export function developStrip(edgeA, edgeB, tip = []) {
     }
   }
 
+  // The same round the sternpost: a fan from the first rung's upper corner,
+  // round the tail, to the end rung's upper corner, placed again from the fan.
+  let tailFlat = [];
+  if (tail.length && m >= 2) {
+    const hub = B[1], hub3 = edgeB[1];
+    let prev = A[0], prev3 = edgeA[0], away = A[1];
+    const placed = [];
+    for (const q3 of [...tail, edgeB[0]]) {
+      const hits = circleIntersect(hub, dist3(hub3, q3), prev, dist3(prev3, q3));
+      if (!hits) { placed.length = 0; break; }
+      const side = (p) => Math.sign((prev.u - hub.u) * (p.v - hub.v) - (prev.v - hub.v) * (p.u - hub.u));
+      const q = side(hits[0]) !== side(away) ? hits[0] : hits[1];
+      placed.push(q);
+      away = prev; prev = q; prev3 = q3;
+    }
+    if (placed.length) {
+      tailFlat = placed.slice(0, -1);
+      B[0] = placed[placed.length - 1];
+    } else {
+      notes.push('could not lay the plank end round the sternpost; it is cut straight');
+    }
+  }
+
   // Where the panel ENDED UP in the plane is an accident of how it was laid
   // down: the first triangle sets the angle, and one skewed bay - a raked
   // transom, where the sheer is nine inches aft of the chine - tips the whole
@@ -456,11 +497,11 @@ export function developStrip(edgeA, edgeB, tip = []) {
   // than the stock and cuts it in two, and the nester wastes a sheet on the
   // slack. So it is turned to run along its own length before anyone measures
   // it, which is also how a plank is drawn.
-  const laid = alignAlongLength(A.slice(0, m), B.slice(0, m), tipFlat);
-  const outline = [...laid.A, ...laid.tip, ...laid.B.slice().reverse()];
+  const laid = alignAlongLength(A.slice(0, m), B.slice(0, m), tipFlat, tailFlat);
+  const outline = [...laid.A, ...laid.tip, ...laid.B.slice().reverse(), ...laid.tail.slice().reverse()];
   const us = outline.map((p) => p.u), vs = outline.map((p) => p.v);
   return {
-    outline, edgeA: laid.A, edgeB: laid.B, tip: laid.tip, count: m,
+    outline, edgeA: laid.A, edgeB: laid.B, tip: laid.tip, tail: laid.tail, count: m,
     length: Math.max(...us) - Math.min(...us),
     width: Math.max(...vs) - Math.min(...vs),
     distortion, worstBay, perBay, notes,
@@ -482,12 +523,12 @@ export function developStrip(edgeA, edgeB, tip = []) {
  * to the last - not the diagonal of whatever box it happens to sit in. Rotating
  * is rigid, so every edge length is untouched and the panel is the same panel.
  */
-function alignAlongLength(A, B, tip = []) {
+function alignAlongLength(A, B, tip = [], tail = []) {
   const mid = (i) => ({ u: (A[i].u + B[i].u) / 2, v: (A[i].v + B[i].v) / 2 });
   const first = mid(0), last = mid(A.length - 1);
   const du = last.u - first.u, dv = last.v - first.v;
   const len = Math.hypot(du, dv);
-  if (len < 1e-9) return { A, B, tip };
+  if (len < 1e-9) return { A, B, tip, tail };
 
   const c = du / len, sn = dv / len;                 // rotate by -atan2(dv, du)
   const turn = (p) => ({
@@ -495,12 +536,12 @@ function alignAlongLength(A, B, tip = []) {
     u: (p.u - first.u) * c + (p.v - first.v) * sn,
     v: -(p.u - first.u) * sn + (p.v - first.v) * c,
   });
-  const out = { A: A.map(turn), B: B.map(turn), tip: tip.map(turn) };
+  const out = { A: A.map(turn), B: B.map(turn), tip: tip.map(turn), tail: tail.map(turn) };
   // Keep the plank the right way up: edge A - the lower landing on the hull -
   // stays below edge B, so a panel reads the same way as the boat.
   if (out.A[0].v > out.B[0].v) {
     const flip = (p) => ({ ...p, v: -p.v });
-    return { A: out.A.map(flip), B: out.B.map(flip), tip: out.tip.map(flip) };
+    return { A: out.A.map(flip), B: out.B.map(flip), tip: out.tip.map(flip), tail: out.tail.map(flip) };
   }
   return out;
 }
@@ -531,7 +572,7 @@ export function splitPanel(panel, maxLength, stations, opts = {}) {
 
   const span = (from, to) => {
     const us = [...panel.edgeA.slice(from, to + 1), ...panel.edgeB.slice(from, to + 1),
-                ...(to >= last ? panel.tip || [] : [])]
+                ...(to >= last ? panel.tip || [] : []), ...(from === 0 ? panel.tail || [] : [])]
       .map((q) => q.u);
     return Math.max(...us) - Math.min(...us);
   };
@@ -596,10 +637,12 @@ export function splitPanel(panel, maxLength, stations, opts = {}) {
     const B = panel.edgeB.slice(start, end + 1);
     // The piece that reaches the stem takes the curved end with it.
     const tip = end >= last ? (panel.tip || []) : [];
-    const outline = [...A, ...tip, ...B.slice().reverse()];
+    // And the one that starts at the sternpost, the curved end there.
+    const tail = start === 0 ? (panel.tail || []) : [];
+    const outline = [...A, ...tip, ...B.slice().reverse(), ...tail.slice().reverse()];
     const us = outline.map((q) => q.u), vs = outline.map((q) => q.v);
     pieces.push({
-      outline, edgeA: A, edgeB: B, tip,
+      outline, edgeA: A, edgeB: B, tip, tail,
       fromStation: stations[start], toStation: stations[end],
       joinAt: end < last ? end : null,
       // Which rungs of the developed strip this piece is - the same indices as
@@ -654,7 +697,7 @@ function addScarfs(pieces, panel, scarf) {
     if (!fore && !aft) continue;
     const A = [...(aft ? aft.a.slice().reverse() : []), ...p.edgeA, ...(fore ? fore.a : [])];
     const B = [...(aft ? aft.b.slice().reverse() : []), ...p.edgeB, ...(fore ? fore.b : [])];
-    p.outline = [...A, ...p.tip, ...B.slice().reverse()];
+    p.outline = [...A, ...p.tip, ...B.slice().reverse(), ...(p.tail || []).slice().reverse()];
     const us = p.outline.map((q) => q.u), vs = p.outline.map((q) => q.v);
     p.length = Math.max(...us) - Math.min(...us);
     p.width = Math.max(...vs) - Math.min(...vs);
@@ -725,10 +768,11 @@ export function buildPlanking(preparedSections, opts = {}) {
   let worstCurvature = 0;
   for (const s of strakes) {
     for (const r of s.rungs || []) worstCurvature = Math.max(worstCurvature, r.girth - r.chord);
-    const dev = developStrip(s.edges[0], s.edges[1], s.tip || []);
+    const dev = developStrip(s.edges[0], s.edges[1], s.tip || [], s.tail || []);
     // If the end could not be laid round the stem, the panel is cut straight
     // there - and the model has to say so, not pretend it follows the stem.
     if (!dev?.tip?.length) s.tip = [];
+    if (!dev?.tail?.length) s.tail = [];
     if (!dev) { warnings.push(`Could not develop the ${s.name} strake.`); continue; }
     // How developable the strip is gets measured station to station, as it
     // always was. Measured across the fairing rungs instead, every bay is so

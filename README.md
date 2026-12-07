@@ -1129,11 +1129,31 @@ lofted, planked, outfitted and floated like any other, and can be stretched.
   about 38″ with one aboard.
 - **Dory**, 12–18′: a narrower bottom, more flare, more sheer. Tender until
   it is loaded and heeled onto its flare: GM about 9″ at 14′.
+- **Færing** (Nordic double-ender), 14–22′: a keel, a curved stem and
+  **sternpost** rising high at both ends, and four broad lapstrakes a side
+  (garboard, second, third, sheer) whose lines sweep up into the ends. Every
+  line is a fixed fraction of the way from the rabbet to the sheer, and the
+  stem and post are drawn through the same fractions, so lines and ends agree
+  by construction. A 17-footer with 300 lb aboard floats level with about
+  10½″ of freeboard.
 
 Shorter or longer, beam and depth go as the square root of the length, and
 the stations stay about as far apart, with a half station in the last bay
-where the flare twists into the stem. Each comes with gunwales, knees and a
-thwart at a rowing height for its depth.
+where the flare twists into the stem (and, on the færing, the post). Each comes with gunwales, knees and a
+thwart at a rowing height for its depth. **Stations** sets how many spaces
+the length is divided into; blank keeps the type's own spacing. Fewer means
+fewer moulds, and more twist between them, which the Build tab reports. To place them
+unevenly, where the tanks and lockers will go, edit them in the Stations tab
+afterwards.
+
+**A sternpost is a real aft end.** Trace a curve named `Sternpost` in the
+profile and the boat is a double-ender: the aft end section is derived from it
+the way the stem's is (filled in along its curve, moved in by the plank
+thickness to the bearding line, forward and up). The planks are developed
+round it with a fan of triangles, as at the stem, so their ends follow the
+post's curve instead of cutting straight across it, and the Build tab measures
+them against it. The sternpost is cut as a backbone timber, there is no
+transom, and the Float tab sees the post as the aft end.
 
 A bottom flat across is cut as **one panel across the centreline**, not two
 halves: the halves lie in one plane there and their centreline edge develops

@@ -1971,7 +1971,9 @@ $('#btn-arch').addEventListener('click', async () => {
   if (!confirm(`Start a ${ft}′ ${a.name.toLowerCase()}? It replaces the open project. This one is saved to a file first.`)) return;
   if (S.project.curves.length) download(`${slug(S.project.name)}.lofting.json`, JSON.stringify(S.project.toJSON()), 'application/json');
   // Shorter or longer, the beam and depth go as the square root: a 10′ skiff is not a scaled-down 14′ one.
-  const data = a.make({}, ft).toJSON();
+  // Stations: the builder's count, or blank for the type's own spacing.
+  const n = Math.round(Number($('#in-arch-stations').value));
+  const data = a.make(n >= 3 ? { stations: n } : {}, ft).toJSON();
   data.name = `${a.name}, ${ft}′`;
   await adoptProject(data);
   S._parts = [];
