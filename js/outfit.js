@@ -37,6 +37,23 @@ export const FEATURES = {
            floor: 'a floor about twice the frame width ties the two sides across the keel',
            thickness: '¾″ ply, for moulds that stay in' },
   },
+  sawnFrames: {
+    name: 'Sawn frames, fitted to the planked shell',
+    note: 'Frames between the moulds, fitted once the boat is planked: each is the shell\'s own section '
+      + 'where it goes, joggled to the laps, cut out to a ring with a floor across the keel and a knee at '
+      + 'the sheer. The way a færing is framed; on any lapstrake boat they stiffen the bays between moulds. '
+      + 'Cut from ply glued up to the thickness, or sawn from grown timber to the pattern.',
+    defaults: () => ({ at: [], ring: 1.75, floor: 4, knee: 3, thickness: 0.75 }),
+    fields: [
+      { key: 'at', label: 'Where, along the boat from station 0 (blank: midway between moulds)', kind: 'list',
+        blank: 'midway between moulds' },
+      { key: 'ring', label: 'Frame width inside the planking', kind: 'length' },
+      { key: 'floor', label: 'Floor depth above the keel', kind: 'length' },
+      { key: 'knee', label: 'Knee at the sheer', kind: 'length' },
+      { key: 'thickness', label: 'Thickness (sided)', kind: 'length' },
+    ],
+    why: { ring: '1¾″ is a usual sided-and-moulded size for a 16–20′ lapstrake boat' },
+  },
   floors: {
     name: 'Floors',
     note: 'A timber across the keel at each station, tying the two sides of the bottom together and '
@@ -207,10 +224,57 @@ export const FEATURES = {
            lead: 'CE ahead of CLR by 5–15% of the waterline; less for a single sail. More lead, less weather helm',
            boomAbove: 'about 18″ clears a head ducking under it from the thwart' },
   },
+  propulsion: {
+    name: 'Motor: an outboard, or an inboard electric',
+    note: 'An OUTBOARD on the transom: the transom cut down to the shaft length (a notch, marked on the cut transom) '
+      + 'and a self-draining motor well inside it, a bulkhead and a floor. Or an INBOARD ELECTRIC: a motor on two beds, '
+      + 'its shaft down through a shaft log in the bottom to a propeller under the hull, a rudder hung on the transom '
+      + 'behind it, and a battery box. Motor, batteries and fuel are weighed in the Float tab, which works out the '
+      + 'speed (planing, or the electric\'s range) and the Coast Guard horsepower and weight rules.',
+    defaults: () => ({ kind: 'outboard', hp: 25, shaft: 20, remote: false, well: true, wellLength: 18, wellDepth: 6,
+                       notch: 26, fuel: 6, motorLb: null,
+                       kw: 4, kwh: 5, motorX: null, batteryX: null, prop: 10, bed: 3 }),
+    fields: [
+      { key: 'kind', label: 'Motor', kind: 'choice', options: [['outboard', 'outboard on the transom'], ['electric', 'inboard electric']] },
+      { key: 'hp', label: 'Outboard horsepower', kind: 'number' },
+      { key: 'shaft', label: 'Outboard shaft (transom height)', kind: 'length' },
+      { key: 'remote', label: 'Remote (wheel) steering', kind: 'bool' },
+      { key: 'well', label: 'Motor well inside the transom', kind: 'bool' },
+      { key: 'wellLength', label: 'Motor well length', kind: 'length' },
+      { key: 'notch', label: 'Transom notch width', kind: 'length' },
+      { key: 'fuel', label: 'Fuel, gallons', kind: 'number' },
+      { key: 'motorLb', label: 'Motor weight, lb', kind: 'number', blank: true },
+      { key: 'kw', label: 'Electric motor, kW', kind: 'number' },
+      { key: 'kwh', label: 'Battery, kWh', kind: 'number' },
+      { key: 'motorX', label: 'Electric motor, inches forward of the transom', kind: 'number', blank: true },
+      { key: 'batteryX', label: 'Battery box, inches forward of the transom', kind: 'number', blank: true },
+      { key: 'prop', label: 'Propeller diameter', kind: 'length' },
+    ],
+    why: { shaft: '15″ short, 20″ long, 25″ extra-long: the transom height the motor is made for',
+           hp: 'within the Coast Guard horsepower rule for her length and transom width (the Float tab works it out)',
+           remote: 'a wheel and cables: the rule allows more power with it on a transom of 20″ or more',
+           wellLength: '16–20″ clears the motor\'s powerhead as it tilts',
+           kw: '2–6 kW pushes a 16′ hull at displacement speed; it will not plane',
+           kwh: 'LiFePO4 about 18 lb a kWh; use about 80% of it',
+           motorX: 'blank: forward enough for a 10° shaft angle',
+           batteryX: 'blank: right aft, behind the motor, where her weight wants to be; the Float tab says where it would level her' },
+  },
+  sprayRails: {
+    name: 'Spray rails',
+    note: 'A strip along each chine outside, from the stem aft: it throws the bow wave down and out instead of up the '
+      + 'topsides, and gives the chine a hard edge to release the water when planing.',
+    defaults: () => ({ to: null, w: 1, h: 1 }),
+    fields: [
+      { key: 'to', label: 'Runs aft to, inches forward of the transom', kind: 'number', blank: true },
+      { key: 'w', label: 'Width (out from the side)', kind: 'length' },
+      { key: 'h', label: 'Depth (down the side)', kind: 'length' },
+    ],
+    why: { to: 'two-thirds of the length aft from the stem is usual; blank stops it a third of the way from the transom' },
+  },
 };
 
-export const FEATURE_ORDER = ['frames', 'floors', 'floorboards', 'gunwales', 'breasthook', 'quarterKnees', 'thwarts',
-  'buoyancy', 'deck', 'rowing', 'rig'];
+export const FEATURE_ORDER = ['frames', 'sawnFrames', 'floors', 'floorboards', 'gunwales', 'breasthook', 'quarterKnees', 'thwarts',
+  'buoyancy', 'deck', 'rowing', 'rig', 'propulsion', 'sprayRails'];
 
 /** The feature of a type in a project, with its defaults filled in, or null if off. */
 export function featureParams(project, type) {
@@ -464,6 +528,8 @@ function thwarts(hq, p, ctx) {
     const bevel = (Math.atan2(((ta - ba) + (tf - bf)) / 2, p.thick) * 180) / Math.PI;
     out.model.push({
       id, kind: 'board', outfit: true, feature: 'thwarts', step: 'thwarts', name: s.name, side: null,
+      // The share of the crew who sit here, when the seats say (a tandem canoe's two seats, not its yoke).
+      ...(Number.isFinite(s.crew) ? { crew: s.crew } : {}),
       flat, target: flat.map((q) => ({ x: xa + q.v, y: q.u, z: s.zTop })), thickness: p.thick, toward: DOWN,
       // Where its ends meet the planking, bevelled: bottom and top corners.
       contacts: [{ x: xa, y: ba, z: s.zBot }, { x: xf, y: bf, z: s.zBot },

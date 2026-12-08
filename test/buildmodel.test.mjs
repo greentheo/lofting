@@ -11,7 +11,7 @@ import test from 'node:test';
 
 import { Project } from '../js/model.js';
 import { Calibration } from '../js/geom.js';
-import { buildModel } from '../js/buildmodel.js';
+import { buildModel, settingsFrom } from '../js/buildmodel.js';
 import { fitCheck } from '../js/fitcheck.js';
 import { stripTriangles, prepareFold, foldLocal, foldPositions, stagingPose } from '../js/fold.js';
 import { strongbackTable } from '../js/setup.js';
@@ -302,10 +302,15 @@ test('legs worked from the hull line instead of the mould are caught, mould by m
   const m = buildModel(p, { ...OPTS, plankThickness: t });
   assert.ok(m.parts.filter((q) => q.kind === 'mold').every((q) => Math.abs(q.shift) < 1e-9),
     'with the fix in, every mould stands on its mark');
+  // The sheer is cut level now, so a mould's top sits at the hull's sheer
+  // height and legs worked from the hull line agree with it; that table
+  // still matches. Put legs that do not match back by hand (as cut from a
+  // table off by about a plank's lean) and the check must still name them.
   const old = strongbackTable(p, { scale: 1, setupHeight: m.setupHeight });   // no plank thickness
   for (const q of m.parts.filter((r) => r.kind === 'mold')) {
     const row = old.rows.find((r) => String(r.station) === String(q.station));
-    q.shift = row.sheerZ - q.topV;
+    assert.ok(Math.abs(row.sheerZ - q.topV) < 0.02, `STN ${q.station}: table and mould agree`);
+    q.shift = 0.1 * (1 + (Number(q.station) || 0) % 2);
   }
   const f = fitCheck(m).find((x) => x.check === 'setup');
   assert.ok(f, 'the leg mismatch went unreported');
@@ -1944,3 +1949,185 @@ test('archetype C: it floats, and the float sees the sternpost as the aft end', 
   assert.ok(r.heel.gm > 0, `GM ${r.heel.gm}`);
 });
 
+
+test('archetype C: sawn frames fitted to the planked shell, one in each bay between moulds, joggled to the laps', () => {
+  const p = ARCHETYPES.faering.make({});
+  const m = buildModel(p, settingsFrom(p));          // its own settings: lapped, so joggled
+  const sawn = m.parts.filter((q) => q.kind === 'frame' && q.sawn);
+  const moulds = m.parts.filter((q) => q.kind === 'mold').map((q) => q.x).sort((a, b) => a - b);
+  assert.equal(sawn.length, moulds.length - 1, sawn.map((q) => q.name).join());
+  for (const f of sawn) {
+    assert.ok(moulds.some((x, i) => i && f.x > moulds[i - 1] && f.x < x), `${f.name} between moulds`);
+    const F = m.sources.sawn.frames.get(f.station);
+    assert.equal(F.joggle.steps.length, 3, `${f.name}: a step at each of the three laps`);
+    assert.ok(F.cut.length, `${f.name} opens out to a ring`);
+  }
+  assert.ok(!fitCheck(m).some((f) => /Sawn frame/.test(f.title)), 'every one bears on the planks');
+  assert.ok(m.steps.some((s) => s.id === 'sawn-frames'), 'a step of their own, after turning over');
+  // Shaped wrong, it shows: a frame 3% narrow stands off the planks.
+  const F = m.sources.sawn.frames.get('F4');
+  F.smooth = F.smooth.map((q) => ({ y: q.y * 0.97, z: q.z }));
+  assert.ok(fitCheck(m).some((f) => /Sawn frame F4 stands .* off the planking/.test(f.title)));
+});
+
+test('sawn frames go where asked, and each is cut', () => {
+  const p = ARCHETYPES.faering.make({});
+  p.features.find((f) => f.type === 'sawnFrames').params = { at: [60, 102, 144] };
+  const { parts } = collectParts(p, ARCH);
+  const cut = parts.filter((q) => /^sawn-/.test(q.id));
+  assert.equal(cut.length, 3);
+  const m = buildModel(p, ARCH);
+  assert.deepEqual(m.parts.filter((q) => q.sawn).map((q) => Math.round(q.x)), [60, 102, 144]);
+});
+
+test('archetype D: the canoe is stitch-and-glue, double-ended, three panels a side, no keel timber', () => {
+  const p = ARCHETYPES.canoe.make({});
+  const S = settingsFrom(p);
+  assert.equal(S.lap, 0, 'edge to edge');
+  const m = buildModel(p, S);
+  const { ends, planking } = m.sources;
+  assert.ok(ends.aft?.post && ends.forward, 'pointed at both ends');
+  assert.equal(planking.strakes.length, 3);
+  const timbers = m.parts.filter((q) => q.kind === 'backbone').map((q) => q.key).sort();
+  assert.deepEqual(timbers, ['stem', 'sternpost'], 'inner stems only: the bottom panels meet each other');
+  assert.deepEqual(errors(fitCheck(m)).map((f) => f.title), []);
+});
+
+test('archetype D: the canoe floats two paddlers between its seats, stable, with its own capacity figure', () => {
+  const p = ARCHETYPES.canoe.make({});
+  const h = p.output.hydro;
+  assert.equal(h.propulsion, 'paddle');
+  const r = hydroReport(p, settingsFrom(p), { crew: h.crew, propulsion: h.propulsion });
+  const seats = buildModel(p, settingsFrom(p)).parts.filter((q) => q.feature === 'thwarts' && q.kind === 'board');
+  const xs = seats.filter((q) => /seat/i.test(q.name)).map((q) => q.target[0].x);
+  assert.ok(r.crewAt.x > Math.min(...xs) && r.crewAt.x < Math.max(...xs), `crew at ${r.crewAt.x}, seats ${xs}`);
+  assert.match(r.crewAt.on, /Stern seat and Bow seat/);
+  assert.ok(Math.abs(r.trimLoaded.trimDeg) < 1.5, `trim ${r.trimLoaded.trimDeg}`);
+  assert.ok(r.heel.gm > 1, `GM ${r.heel.gm}`);
+  // Not the Coast Guard rule: canoes and kayaks are outside it.
+  assert.equal(r.capacity.rule, null);
+  assert.equal(r.capacity.margin, 6);
+  assert.ok(Math.abs(r.capacity.at.freeboard - 6) < 0.05, `freeboard at capacity ${r.capacity.at.freeboard}`);
+  assert.ok(r.capacity.pounds > 500 && r.capacity.pounds < 1100, `${r.capacity.pounds} lb`);
+  // The old rule still applies to the færing.
+  const f = ARCHETYPES.faering.make({});
+  assert.equal(hydroReport(f, settingsFrom(f), {}).capacity.rule, '33 CFR 183.37');
+});
+
+test('archetype D: the kayak is decked both ends, the paddler sits in the cockpit, and the beams meet a flared inwale', () => {
+  const p = ARCHETYPES.kayak.make({});
+  const S = settingsFrom(p);
+  const m = buildModel(p, S);
+  const f = fitCheck(m);
+  assert.deepEqual(errors(f).map((x) => x.title), []);
+  assert.deepEqual(f.filter((x) => /beam/i.test(x.title) && /inwale/.test(x.title)).map((x) => x.title), [],
+    'beam ends found the inwale face on a flared side');
+  assert.ok(!m.parts.some((q) => q.id === 'outfit-outwale-port'), 'no outwale under a deck');
+  const r = hydroReport(p, S, { crew: 200, propulsion: 'paddle' });
+  const d = m.sources.outfit.deck;
+  assert.match(r.crewAt.on, /cockpit/);
+  assert.ok(r.crewAt.x > d.xa && r.crewAt.x < d.xf, 'in the cockpit');
+  assert.ok(r.crewAt.z < r.keel + 12, 'low in the boat');
+  assert.ok(r.heel.gm > 0.5, `GM ${r.heel.gm}`);
+  assert.equal(r.capacity.margin, 3);
+});
+
+import { hpCapacity, outboardWeight } from '../js/propulsion.js';
+
+const runaboutWith = (params = {}, feet) => {
+  const p = ARCHETYPES.runabout.make({}, feet);
+  const f = p.features.find((q) => q.type === 'propulsion');
+  f.params = { ...f.params, ...params };
+  return p;
+};
+
+test('archetype E: the runabout is a V-bottom with deadrise, an outer keel, a transom and spray rails', () => {
+  const p = ARCHETYPES.runabout.make({});
+  const S = settingsFrom(p);
+  const m = buildModel(p, S);
+  const { ends, planking } = m.sources;
+  assert.equal(ends.aft.station, 'TRANSOM');
+  assert.equal(planking.strakes.length, 2, 'a bottom and a side a side');
+  // Deadrise: the bottom rises from the keel to the chine, about 12° aft.
+  const bottom = planking.strakes[0];
+  const k = 1;                                        // a station in the run aft
+  const a = bottom.landings[0][k], c = bottom.landings[1][k];
+  const dr = (Math.atan2(c.z - a.z, Math.abs(c.y) - Math.abs(a.y)) * 180) / Math.PI;
+  assert.ok(dr > 9 && dr < 15, `deadrise ${dr.toFixed(1)}°`);
+  // Deeper forward.
+  const n = bottom.landings[0].length - 2;
+  const f0 = bottom.landings[0][n], f1 = bottom.landings[1][n];
+  assert.ok((Math.atan2(f1.z - f0.z, Math.abs(f1.y) - Math.abs(f0.y)) * 180) / Math.PI > 25, 'a fine entry');
+  assert.ok(m.parts.some((q) => q.kind === 'backbone' && q.structure), 'an outer keel');
+  assert.ok(!m.parts.some((q) => q.kind === 'backbone' && q.key === 'keel'), 'no keel timber cut from the hull line');
+  assert.deepEqual(m.parts.filter((q) => q.feature === 'sprayRails').map((q) => q.side).sort(), ['port', 'stbd']);
+  assert.ok(m.steps.some((s) => s.id === 'spray'));
+  assert.deepEqual(errors(fitCheck(m)).map((f) => f.title), []);
+});
+
+test('archetype E: an outboard - the transom notched to the shaft, a draining well, the motor weighed', () => {
+  const p = runaboutWith({ kind: 'outboard' });
+  const S = settingsFrom(p);
+  const m = buildModel(p, S);
+  const f = fitCheck(m);
+  assert.deepEqual(errors(f).map((x) => x.title), []);
+  const pr = m.sources.outfit.propulsion;
+  assert.ok(Math.abs(pr.transomIn - 24) < 0.25, `transom ${pr.transomIn}`);
+  assert.ok(Math.abs(pr.notchDepth - 4) < 0.25 && pr.notch, 'notched 4″ to a 20″ shaft');
+  assert.ok(f.some((x) => /notch in the transom/.test(x.title)));
+  assert.ok(m.parts.some((q) => q.id === 'outfit-well-bulkhead') && m.parts.some((q) => q.id === 'outfit-well-floor'));
+  const cut = collectParts(p, S).parts.find((q) => q.id === 'transom-expanded');
+  assert.ok(cut.marks.some((q) => q.label === 'CUT MOTOR NOTCH'), 'the notch marked on the cut transom');
+  const r = hydroReport(p, S, { crew: 400 });
+  assert.equal(r.capacity.rule, '33 CFR 183.35');
+  assert.ok(r.capacity.machinery > 150, 'motor and fuel weighed');
+  assert.ok(r.weight.mass.groups.some((g) => g.key === 'machinery'));
+  assert.ok(r.power.planes === 'planes' && r.power.knots > 18 && r.power.knots < 35, `${r.power.knots} kn`);
+  assert.ok(r.power.well.above > 1, `well floor ${r.power.well.above} above the water`);
+  assert.equal(r.power.cap.hp, 55);
+  assert.ok(Math.abs(r.trimLoaded.trimDeg) < 1, `trim ${r.trimLoaded.trimDeg}`);
+  assert.ok(r.swamped && !r.swamped.sinks && r.swamped.freeboard > 0, 'floats swamped, motor and all');
+});
+
+test('archetype E: the outboard checks catch a transom too low, a notch with no well, and too much motor', () => {
+  const titles = (params) => fitCheck(buildModel(runaboutWith(params), settingsFrom(runaboutWith(params)))).map((x) => `${x.level}: ${x.title}`);
+  assert.ok(titles({ shaft: 25 }).some((t) => /^error: The transom is .* too low for a 25″ shaft/.test(t)));
+  assert.ok(titles({ well: false }).some((t) => /^error: The notch has nothing behind it/.test(t)));
+  assert.ok(titles({ hp: 70 }).some((t) => /^warn: 70 hp is over the Coast Guard's 55 hp/.test(t)));
+  assert.ok(!titles({ hp: 70, remote: true, shaft: 20 }).some((t) => /over the Coast Guard/.test(t)), 'remote steering on a 20″ transom allows more');
+});
+
+test('archetype E: an inboard electric - shaft under 12°, clear of the tanks, its range worked out', () => {
+  const p = runaboutWith({ kind: 'electric' });
+  const S = settingsFrom(p);
+  const m = buildModel(p, S);
+  assert.deepEqual(errors(fitCheck(m)).map((x) => x.title), []);
+  const pr = m.sources.outfit.propulsion;
+  assert.ok(pr.angle <= 10.5 && pr.angle > 5, `shaft ${pr.angle}°`);
+  for (const id of ['outfit-motor-bed-port', 'outfit-shaft-log', 'outfit-motor-rudder', 'outfit-battery-box-bottom']) {
+    assert.ok(m.parts.some((q) => q.id === id), id);
+  }
+  assert.ok(!m.parts.some((q) => q.id === 'outfit-well-bulkhead'), 'no well for an inboard');
+  const r = hydroReport(p, S, { crew: 400 });
+  assert.equal(r.capacity.rule, '33 CFR 183.33');
+  assert.ok(r.power.kind === 'electric' && r.power.cruise.hours > 3 && r.power.cruise.nm > 10, JSON.stringify(r.power.cruise));
+  assert.ok(r.power.immersion > r.power.prop.D / 4, 'the propeller well under');
+  assert.ok(r.power.knotsTop > r.power.hullSpeed * 0.9, 'reaches her hull speed');
+  // Put the motor too far aft and the battery in the stern tank: both are named.
+  const bad = runaboutWith({ kind: 'electric', motorX: 30, batteryX: 10 });
+  const f = fitCheck(buildModel(bad, settingsFrom(bad))).map((x) => `${x.level}: ${x.title}`);
+  assert.ok(f.some((t) => /^(warn|error): The shaft runs down at/.test(t)), f.join('\n'));
+  assert.ok(f.some((t) => /^error: The battery box is inside the stern tank/.test(t)), f.join('\n'));
+});
+
+test('the Coast Guard horsepower rule (33 CFR 183.53), by its table and formulas', () => {
+  assert.equal(hpCapacity({ lengthFt: 10, transomFt: 3.5 }).hp, 3);           // factor 35
+  assert.equal(hpCapacity({ lengthFt: 10, transomFt: 4 }).hp, 7.5);           // 40
+  assert.equal(hpCapacity({ lengthFt: 10, transomFt: 4, flatBottom: true }).hp, 5);   // one step down
+  assert.equal(hpCapacity({ lengthFt: 12, transomFt: 4 }).hp, 15);            // 48
+  assert.equal(hpCapacity({ lengthFt: 15, transomFt: 4 }).hp, 25);            // 60: 0.8 × 60 − 25 = 23 → 25
+  assert.equal(hpCapacity({ lengthFt: 15, transomFt: 4, remote: true, transomIn: 20 }).hp, 30);   // 2 × 60 − 90
+  assert.equal(hpCapacity({ lengthFt: 15, transomFt: 4, remote: true, transomIn: 15 }).hp, 25);   // transom too low for the higher rating
+  assert.equal(hpCapacity({ lengthFt: 15, transomFt: 4, flatBottom: true }).hp, 15);  // 0.5 × 60 − 15
+  assert.ok(outboardWeight(25) > outboardWeight(9.9) && outboardWeight(9.9) > outboardWeight(2.5));
+});

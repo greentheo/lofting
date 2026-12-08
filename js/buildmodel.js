@@ -99,7 +99,7 @@ export function buildModel(project, opts = {}) {
   // Exactly what the package cuts. The model is not allowed its own idea of
   // the boat: if the 3D view and the cut sheets were built by different code,
   // a fit in 3D would prove nothing about the plywood.
-  const { planking, transom, setup, planked, outfit, frames } = collectParts(project, settings);
+  const { planking, transom, setup, planked, outfit, frames, sawn } = collectParts(project, settings);
   const half = prepareSections(project, { ...settings, mirror: false });
   const ends = endSections(project, { scale, plankThickness: settings.plankThickness });
 
@@ -176,6 +176,20 @@ export function buildModel(project, opts = {}) {
         notches: fr.notches, cut: fr.cut, shift, side: null,
       });
     }
+  }
+
+  // ── sawn frames: fitted to the planked shell, where they go ──────────
+  for (const [k, f] of sawn?.frames || []) {
+    const flat = frameFull(f);
+    parts.push({
+      id: `frame-sawn-${k.toLowerCase()}`, kind: 'frame', sawn: true, name: `Sawn frame ${k}`,
+      label: k, station: k, x: f.x,
+      notes: [`fitted to the planked shell: ${f.note}`,
+              ...(f.notches.length ? [`notched for ${f.notches.map((q) => q.name.toLowerCase()).join(' and ')}`] : [])],
+      flat, target: flat.map((q) => ({ x: f.x, y: q.u, z: q.v })),
+      thickness: Math.max(0.1, (featureParams(project, 'sawnFrames')?.thickness || 0.75) * scale),
+      notches: f.notches, cut: f.cut, shift: 0, side: null,
+    });
   }
 
   // ── the stem post ────────────────────────────────────────────────────
@@ -336,8 +350,10 @@ export function buildModel(project, opts = {}) {
     push(`plank-${slug(s.name)}`, `Plank ${order + 1}: the ${pretty} plank, port and starboard`, list);
   });
   push('structure', 'Outer keel / skeg', ids((p) => p.kind === 'backbone' && p.structure));
+  push('spray', 'Spray rails along the chines, while she is upside down', ids((p) => p.outfit && p.step === 'spray'));
   push('turn', frames ? 'Turned over, the moulds staying in' : 'Off the moulds and turned over', [], { always: true, turn: true });
-  push('frames', 'Moulds cut out to the marked lines: frames', ids((p) => p.kind === 'frame'));
+  push('frames', 'Moulds cut out to the marked lines: frames', ids((p) => p.kind === 'frame' && !p.sawn));
+  push('sawn-frames', 'Sawn frames fitted between the moulds, to the planked shell', ids((p) => p.kind === 'frame' && p.sawn));
   push('floors', 'Floors across the keel, level on top', ids((p) => p.outfit && p.step === 'floors'));
   push('knees', 'Breasthook and quarter knees', ids((p) => p.outfit && p.step === 'knees'));
   push('gunwales', 'Inwales and outwales, laminated along the sheer', ids((p) => p.outfit && p.step === 'gunwales'));
@@ -353,6 +369,7 @@ export function buildModel(project, opts = {}) {
   push('floorboards', 'Floorboards, one panel a side', ids((p) => p.outfit && p.step === 'floorboards'));
   push('oars', 'The oars, shipped', ids((p) => p.outfit && p.step === 'oars'));
   push('rig', 'Mast stepped, boom and gaff, sail bent on; board and rudder', ids((p) => p.outfit && p.step === 'rig'));
+  push('motor', 'The motor: its well, or its beds, shaft log, rudder and battery box', ids((p) => p.outfit && p.step === 'motor'));
 
   // ── the traced lines, for the overlay ───────────────────────────────
   const curves = Object.entries(half.edges || {}).map(([name, pts]) => ({ name, points: pts }));
@@ -370,7 +387,7 @@ export function buildModel(project, opts = {}) {
     plankShown, plankNominal: !(settings.plankThickness > 0),
     // What the checks need, straight from the code paths that made the parts.
     sources: { planking, transom, setup, ends, timbers, half: stations,
-               planked, outfit, frames },
+               planked, outfit, frames, sawn },
   };
 }
 

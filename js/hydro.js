@@ -299,9 +299,29 @@ export function hydroReport(project, settings = {}, opts = {}) {
   // Quoted as that rule; nothing here certifies a boat.
   const depth = sheer.z - keel;
   const full = hydrostatics(sections, sheer.z, { water });
-  const outboard = opts.propulsion === 'outboard';
-  const fraction = outboard ? 1 / 5 : 3 / 10;
-  const capacity = Math.max(0, fraction * (full.displacement - hull));
+  // A motor in the Outfit tab decides which rule: its kind, not the menu.
+  const motor = model.sources?.outfit?.propulsion || null;
+  const mode = motor ? (motor.kind === 'electric' ? 'inboard' : 'outboard') : opts.propulsion;
+  const outboard = mode === 'outboard';
+  const inboard = mode === 'inboard';
+  const mach = Math.min(hull, weight.mass?.machinery || 0);
+  // Canoes and kayaks are outside that rule (33 CFR 183.31), so a paddle craft
+  // gets its own figure instead: what it carries, floating level, with a
+  // margin of freeboard left - 6″ open, 3″ decked at both ends (the deck sheds
+  // what comes over it).
+  const paddle = mode === 'paddle';
+  const decked = !!(model.sources?.outfit?.deck?.p?.fore && model.sources.outfit.deck.p.aft);
+  const margin = decked ? 3 : 6;
+  // The boat's weight in the rules leaves the motor out: an outboard and its
+  // portable fuel are part of what it carries (183.35); an inboard's machinery
+  // is taken off four times over (183.33: the greater of (D − W − 4M)/5 and (D − W)/7).
+  const fraction = paddle ? null : outboard || inboard ? 1 / 5 : 3 / 10;
+  const bw = hull - mach;
+  const capacity = paddle
+    ? Math.max(0, hydrostatics(sections, sheer.z - margin, { water }).displacement - hull)
+    : inboard ? Math.max(0, (full.displacement - bw - 4 * mach) / 5, (full.displacement - bw) / 7)
+      : outboard ? Math.max(0, fraction * (full.displacement - bw) - mach)
+        : Math.max(0, fraction * (full.displacement - hull));
   const atCapacity = capacity > 0 ? floatAt(sections, hull + capacity, { water }) : null;
   // Displacement against draft, an inch (or a tenth of the depth) at a time.
   const step = depth > 30 ? Math.ceil(depth / 15) : 1;
@@ -314,17 +334,33 @@ export function hydroReport(project, settings = {}, opts = {}) {
   // ── where the weight is ──
   // The boat's centre from its parts (a weight typed in keeps that centre).
   // The crew sit on the first thwart, their centre a hand's span above it; with
-  // no thwart, on the floor amidships.
+  // no thwart, on the floor amidships. Where seats say what share of the crew
+  // sits on each (a tandem canoe: half in the bow, half in the stern, none on
+  // the yoke), the crew's centre is those seats' weighted together.
   const cg = weight.cg;
-  const thwart = model.parts.find((q) => q.feature === 'thwarts' && q.kind === 'board');
+  const boards = model.parts.filter((q) => q.feature === 'thwarts' && q.kind === 'board');
+  const shared = boards.filter((q) => q.crew > 0);
+  const thwart = boards[0];
   const outfit = model.sources?.outfit;
+  const mid = (q) => ({ x: q.target.reduce((a, t) => a + t.x, 0) / q.target.length, z: q.target[0].z });
   let seat;
-  if (thwart) {
-    seat = { x: thwart.target.reduce((a, q) => a + q.x, 0) / thwart.target.length, z: thwart.target[0].z, on: thwart.name };
+  if (shared.length) {
+    const tot = shared.reduce((a, q) => a + q.crew, 0);
+    seat = { x: shared.reduce((a, q) => a + mid(q).x * q.crew, 0) / tot,
+             z: shared.reduce((a, q) => a + mid(q).z * q.crew, 0) / tot,
+             on: shared.map((q) => q.name).join(' and ') };
+  } else if (thwart) {
+    seat = { ...mid(thwart), on: thwart.name };
   } else {
-    const xs = sections.map((q) => q.x);
-    const x = (Math.min(...xs) + Math.max(...xs)) / 2;
-    seat = { x, z: (outfit?.floors?.zTop ?? keel + 3), on: 'the floor' };
+    const d = outfit?.deck;
+    if (d?.p?.fore && d.p.aft && !outfit?.floors && d.xf > d.xa) {
+      // Decked both ends (a kayak): sat in the cockpit, on a pad an inch off the hull.
+      seat = { x: (d.xa + d.xf) / 2, z: keel + 1, on: 'a seat pad in the cockpit' };
+    } else {
+      const xs = sections.map((q) => q.x);
+      const x = (Math.min(...xs) + Math.max(...xs)) / 2;
+      seat = { x, z: (outfit?.floors?.zTop ?? keel + 3), on: 'the floor' };
+    }
   }
   const crewAt = { lb: crew, x: seat.x, y: 0, z: seat.z + SEATED_CG, on: seat.on };
   const boatC = { lb: hull, x: cg.x, y: 0, z: cg.z };
@@ -394,7 +430,49 @@ export function hydroReport(project, settings = {}, opts = {}) {
       light: plane(trimLight), loaded: plane(trimLoaded),
       swamped: sw && !sw.sinks ? { ...plane(sw), inside: true } : null,
     },
-    capacity: { pounds: capacity, fraction, rule: outboard ? '33 CFR 183.35' : '33 CFR 183.37',
-                at: atCapacity },
+    capacity: { pounds: capacity, fraction, rule: paddle ? null : inboard ? '33 CFR 183.33' : outboard ? '33 CFR 183.35' : '33 CFR 183.37',
+                paddle, inboard, machinery: mach, margin: paddle ? margin : null, at: atCapacity },
+    power: motor && trimLoaded && !trimLoaded.sinks ? underPower(motor, hull + crew, loaded, trimLoaded, all, model) : null,
   };
+}
+
+/**
+ * How she goes under power, loaded: rules of thumb, quoted as such.
+ *
+ * Outboard: pounds per horsepower, and Crouch's planing formula for the speed,
+ *     knots = C / √(lb/hp),   C ≈ 150 for an ordinary runabout
+ * which is a fair guess for a light planing hull and no more. Planing starts
+ * about a speed/length ratio of 2.5 (knots over √(waterline feet)).
+ *
+ * Electric: Gerr's displacement-speed formula,
+ *     speed/length = 10.665 / ∛(lb / shaft hp)
+ * at the motor's full power, and at a cruise of speed/length 1.0, where the
+ * range is: 80% of the battery over the power it takes there (the motor and
+ * controller about 85% efficient).
+ */
+function underPower(m, W, loaded, tl, all, model) {
+  const lwlFt = (loaded?.Lwl || 0) / 12;
+  const root = Math.sqrt(Math.max(1e-6, lwlFt));
+  const zw = (x) => tl.T + (tl.slope || 0) * (x - (tl.xref ?? all.x));
+  if (m.kind !== 'electric') {
+    const lbPerHp = m.hp > 0 ? W / m.hp : Infinity;
+    const knots = Number.isFinite(lbPerHp) ? 150 / Math.sqrt(lbPerHp) : 0;
+    const sl = knots / root;
+    const well = m.well ? { floor: m.well.zFloor, water: zw(m.well.xa), above: m.well.zFloor - zw(m.well.xa) } : null;
+    return { kind: 'outboard', hp: m.hp, W, lbPerHp, knots, sl, lwlFt, perFoot: W / m.lengthFt,
+             planes: sl >= 2.5 ? 'planes' : sl >= 1.5 ? 'semi' : 'no', cap: m.cap, well, transomIn: m.transomIn, shaft: m.shaft };
+  }
+  const shp = m.kw / 0.746;
+  const slTop = 10.665 / Math.cbrt(W / shp);
+  const cruiseSl = 1.0;
+  const shpCruise = W / (10.665 / cruiseSl) ** 3;
+  const kwCruise = (shpCruise * 0.746) / 0.85;
+  const hours = (0.8 * m.kwh) / kwCruise;
+  const prop = m.prop;
+  const immersion = zw(prop.x) - (prop.z + prop.D / 2);
+  // Where the battery would float her level: move it until the weight's centre is over the buoyancy's.
+  const levelX = m.battery ? m.battery.x + ((loaded.lcb - all.x) * W) / m.battery.lb : null;
+  return { kind: 'electric', kw: m.kw, kwh: m.kwh, W, lwlFt, slTop, knotsTop: slTop * root, hullSpeed: 1.34 * root,
+           cruise: { sl: cruiseSl, knots: cruiseSl * root, kw: kwCruise, hours, nm: hours * cruiseSl * root },
+           immersion, prop, angle: m.angle, levelX, battery: m.battery };
 }

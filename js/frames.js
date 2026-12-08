@@ -250,7 +250,7 @@ export function mouldFrames(sections, planking, settings, p, sticks = []) {
     const pts = s.points.map((q) => ({ y: q.y, z: q.z }));
     if (pts.length < 2) continue;
     const mode = p.moulds?.[s.station]?.mode || 'ring';
-    const planks = lapped && p.joggles !== false ? planksAt(planking, s.station) : null;
+    const planks = lapped && p.joggles !== false ? (s.planks || planksAt(planking, s.station)) : null;
     const jog = planks && planks.length > 1 ? joggle(pts, planks, t) : { edge: pts.map((q) => ({ ...q, d: 0 })), steps: [], planks: [], maxDepth: 0 };
     const edge = jog.edge.map((q) => ({ y: q.y, z: q.z }));
     const topV = Math.max(...pts.map((q) => q.z));
@@ -378,3 +378,85 @@ export function frameFull(fr) {
 }
 
 export function framesParams(project) { return featureParams(project, 'frames'); }
+
+// ─── sawn frames, fitted to the planked shell ────────────────────────────
+//
+// A frame between the moulds has no mould to be cut from: it is fitted to the
+// boat once she is planked (DESIGN-SPEC.md 4.1, and rule 6 - shaped where it
+// goes). Its shape is the planked shell's own section at its x: each plank's
+// landing lines, the lines the planks were developed between, cut across
+// there. Laps and all, so it gets the same joggles, ring, floor and knee as a
+// mould left in, by the same code.
+
+/** A line of points along the hull (each with its own x) at x, or null outside it. */
+function lineAt(line, x) {
+  for (let i = 0; i + 1 < line.length; i++) {
+    const a = line[i], b = line[i + 1];
+    if ((a.x - x) * (b.x - x) <= 0 && Math.abs(b.x - a.x) > 1e-9) {
+      const u = (x - a.x) / (b.x - a.x);
+      return { x, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u };
+    }
+  }
+  return null;
+}
+
+/**
+ * The planked shell's half section at x: keel to sheer through every landing,
+ * and where each plank crosses it (its edges, lap included).
+ * @returns {{points, planks}|null}
+ */
+export function shellSection(planking, x) {
+  const S = planking?.strakes || [];
+  if (!S.length) return null;
+  const points = [];
+  const planks = [];
+  for (const [k, s] of S.entries()) {
+    const [L0, L1] = s.landings || s.edges;
+    const lo = lineAt(L0, x), hi = lineAt(L1, x);
+    const e0 = lineAt(s.edges[0], x), e1 = lineAt(s.edges[1], x);
+    if (!lo || !hi || !e0 || !e1) return null;
+    if (!k) points.push(lo);
+    points.push(hi);
+    planks.push({ name: s.name, lo: e0, hi: e1 });
+  }
+  return { points: points.map((q) => ({ y: Math.abs(q.y), z: q.z })), planks };
+}
+
+/** Where the sawn frames go, in building inches: the ones asked for, or one midway in each bay between moulds. */
+export function sawnPositions(p, stations, scale = 1) {
+  const asked = (Array.isArray(p.at) ? p.at : String(p.at ?? '').split(/[ ,;]+/).map(Number)).filter((v) => Number.isFinite(v) && v !== null);
+  if (asked.length) return asked.map((x) => x * scale).sort((a, b) => a - b);
+  const xs = stations.map((s) => s.x).sort((a, b) => a - b);
+  return xs.slice(1).map((x, i) => (xs[i] + x) / 2);
+}
+
+/**
+ * Sawn frames at each position, fitted to the shell. Positions where the
+ * planking does not reach (past an end) are left out, and said.
+ */
+export function sawnFrames(planking, settings, p, stations, sticks = [], floorTop = null) {
+  const xs = sawnPositions(p, stations, settings.scale || 1);
+  const sections = [];
+  const findings = [];
+  xs.forEach((x, i) => {
+    const sh = shellSection(planking, x);
+    if (!sh || sh.points.length < 2) {
+      findings.push({ check: 'frames', level: 'note', size: 0, title: `No sawn frame at ${fmtIn(x)}: the planking does not reach across there`,
+        text: 'It is past an end of the boat, or where the planks have not been developed.', at: { x, y: 0, z: 0 } });
+      return;
+    }
+    sections.push({ station: `F${i + 1}`, x, points: sh.points, planks: sh.planks });
+  });
+  const r = mouldFrames(sections, planking, settings,
+    { joggles: true, ...p, moulds: {}, floorTop }, sticks);
+  // Too small to open out is no frame worth fitting between moulds: a floor would do.
+  for (const [k, f] of [...r.frames]) {
+    if (!f.cut.length) {
+      r.frames.delete(k);
+      findings.push({ check: 'frames', level: 'note', size: 0, title: `No sawn frame at ${fmtIn(f.x)}: too narrow there to open out`,
+        text: 'A ring frame there would be nearly solid. Move it toward the middle of the boat, or fit a floor instead.',
+        at: { x: f.x, y: 0, z: f.keelV } });
+    }
+  }
+  return { frames: r.frames, findings: [...r.findings.filter((f) => !/need the plank thickness/.test(f.title)), ...findings], ring: p.ring };
+}

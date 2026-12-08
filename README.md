@@ -587,6 +587,27 @@ The frames' weight counts in the Float tab. Set the plank thickness: without
 it the moulds are cut to the outside of the planking, and a mould left in
 would be a plank thickness too big. The Build tab says so.
 
+### Sawn frames: fitted to the planked shell
+
+On a færing and most lapstrake boats the frames go in *after* the planking,
+shaped to it, not to the plan (rule 6). Switch on **Sawn frames** in the
+Outfit tab. Each one is a section of the planked shell as built: at its
+station the app takes every plank's landing and lap edge, steps the inside
+face at each lap, and cuts a frame to that sawtooth, so it bears on every
+plank.
+
+- **Where:** blank puts one midway in each bay between the moulds. Or list the
+  positions in drawing inches (`60, 102, 144`), where floors, thwarts or a
+  mast step want one.
+- **Shape:** the same ring, floor and knee as a mould left in (ring 1¾″, floor
+  4″, knee 3″ by default), from ¾″ stock. Each comes out as a cut part, named
+  F1, F2, … from forward.
+- **Build tab:** they go in as their own step after the planking. The check
+  measures every frame against the planks as built: a frame standing off by
+  more than ¼″ is an error.
+
+The færing has them on from the start, with its moulds left in as frames too.
+
 ### Buoyancy tanks
 
 Switch on **Buoyancy tanks** and the ends of the boat are closed off and
@@ -1135,7 +1156,60 @@ lofted, planked, outfitted and floated like any other, and can be stretched.
   line is a fixed fraction of the way from the rabbet to the sheer, and the
   stem and post are drawn through the same fractions, so lines and ends agree
   by construction. A 17-footer with 300 lb aboard floats level with about
-  10½″ of freeboard.
+  10½″ of freeboard. Framed with sawn frames fitted to the planked shell.
+- **Canoe** (stitch-and-glue), 12–18′: three ¼″ ply panels a side (bottom,
+  bilge, side) butted edge to edge and glued, no keel timber: the two bottom
+  panels meet each other on the centreline, with a small inner stem at each
+  end. Two seats and a yoke. The 16-footer carries two paddlers (350 lb) with
+  8½″ of freeboard and a GM of about 3″.
+- **Kayak** (stitch-and-glue), 12–18′: the same three panels a side in 4 mm
+  ply, 25″ wide, decked fore and aft with a coaming round the cockpit. The
+  16-footer with a 200 lb paddler has a GM of about 1¾″: tender, as a kayak
+  is, balanced from the hips.
+
+- **Runabout** (outboard or inboard electric), 14–20′: a ply V-bottom on
+  frames, two bottom panels meeting on the centreline with an outer keel glued
+  on outside, hard chines with spray rails, and a raked transom. The deadrise
+  is 12° through the planing run aft and deepens to about 45° in the entry;
+  the bottom's forward bay twists about ¼″, which ⅜″ ply takes. Foam tanks
+  aft and under a bow locker float her swamped, motor and all.
+
+**A motor: an outboard, or an inboard electric** (Outfit tab, *Motor*).
+- **Outboard.** Set the horsepower and the shaft (15″, 20″ or 25″: the transom
+  height the motor is made for). The runabout's transom stands 24″, so it is
+  cut down to a 20″ shaft in a notch (marked on the cut transom), with a motor
+  board inside for the clamps and a self-draining **motor well**: a bulkhead
+  across the boat and a floor between it and the transom. The Build tab
+  checks that the transom suits the shaft and that a notch has a well behind
+  it. The Float tab weighs the motor and fuel where they are, then works out:
+  - pounds per horsepower and a planing speed by Crouch's rule (a rule of
+    thumb: 16′ with 25 hp and 400 lb aboard, about 26 knots);
+  - the Coast Guard **horsepower** rule (33 CFR 183.53: length × transom
+    width, its table or formula, more with remote steering on a 20″ transom);
+  - the weight capacity by the outboard rule (183.35), the motor and fuel
+    taken out of it;
+  - whether the well's floor is above the water, so it drains.
+- **Inboard electric.** Set the motor's kW, the battery's kWh and the
+  propeller. The motor goes on two beds far enough forward for a 10° shaft;
+  a shaft log on the centreline, the propeller under the hull clear of it by
+  15% of its diameter, a rudder on the transom behind it and a battery box
+  right aft, clear of the stern tank. The Build tab checks the shaft angle
+  (over 12° warns), the rudder against the propeller, and that nothing sits
+  inside a sealed tank. The Float tab gives:
+  - top speed and a cruise at a speed/length of 1 by Gerr's displacement
+    formula (16′ with 4 kW and 5 kWh: about 3.7 knots for 6½ hours);
+  - how deep the propeller is;
+  - where the battery would float her level;
+  - the inboard weight-capacity rule (183.33, which takes the machinery off
+    four times).
+
+**Canoes and kayaks float by their own numbers.** The Float tab's
+propulsion is set to *paddle*: the Coast Guard capacity rule does not cover
+canoes and kayaks, so instead of a plate figure it gives what the boat
+carries floating level with 6″ of freeboard left (3″ decked at both ends).
+A canoe's crew is split between the seats that say so (half on the bow seat,
+half on the stern seat, none on the yoke); a kayak's paddler sits on a pad
+in the cockpit.
 
 Shorter or longer, beam and depth go as the square root of the length, and
 the stations stay about as far apart, with a half station in the last bay

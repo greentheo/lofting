@@ -12,12 +12,13 @@ import { expandTransom, endSections, transomInsidePlanking } from './transom.js'
 import { backboneParts } from './backbone.js';
 import { strongbackTable, moldSetupNotes, stationLabel } from './setup.js';
 import { buildOutfit, featureParams } from './outfit.js';
-import { mouldFrames, mouldFull } from './frames.js';
+import { mouldFrames, mouldFull, sawnFrames, frameFull } from './frames.js';
 import { planFloors, buildFloors } from './floors.js';
 import { planTanks, buildTanks, framesWithTanks } from './buoyancy.js';
 import { buildDeck } from './deck.js';
 import { buildRowing } from './rowing.js';
 import { buildRig, lateralPlane, planBoard, buildFoils, areaFor } from './rig.js';
+import { buildPropulsion, buildSprayRails } from './propulsion.js';
 import { hogAt } from './floors.js';
 import { hullWeight, hullSections, floatAt } from './hydro.js';
 import { DEFAULT_PLANK } from './defaults.js';
@@ -438,8 +439,27 @@ export function collectParts(project, opts = {}) {
       if (fr) leaveIn(part, fr, settings, fp);
     }
   }
+  // Sawn frames between the moulds, fitted to the planked shell.
+  const sp = featureParams(project, 'sawnFrames');
+  let sawn = null;
+  if (sp && planking?.strakes?.length) {
+    const sticks = outfit.model.filter((q) => q.kind === 'stick' && q.side === 'port' && /inwale|riser/.test(q.id));
+    const real = half.map((s) => ({ name: s.station, x: s.x }));
+    sawn = sawnFrames(planking, settings, sp, real, sticks, floorPlan?.zTop);
+    outfit.findings.push(...sawn.findings);
+    for (const [k, f] of sawn.frames) {
+      const flat = frameFull(f);
+      const us = flat.map((q) => q.u), vs = flat.map((q) => q.v);
+      parts.push({ id: `sawn-${k.toLowerCase()}`, kind: 'outfit', name: `Sawn frame ${k}`, qty: 1,
+        outline: flat.map((q) => ({ u: q.u - Math.min(...us), v: q.v - Math.min(...vs) })),
+        length: Math.max(...us) - Math.min(...us), width: Math.max(...vs) - Math.min(...vs),
+        note: `${formatLength(f.x / (settings.scale || 1), 'fie')} along the boat; fitted to the planked shell, joggled to the laps${f.notches.length ? `, notched for the ${f.notches.map((q) => q.name.toLowerCase()).join(' and ')}` : ''}. ${formatLength(sp.thickness, 'fie')} thick`,
+        marks: [] });
+    }
+  }
   outfit.hardware = [];
-  const frameXs = frames ? half.filter((s) => frames.frames.has(String(s.station))).map((s) => s.x) : [];
+  const frameXs = [...(frames ? half.filter((s) => frames.frames.has(String(s.station))).map((s) => s.x) : []),
+                   ...(sawn ? [...sawn.frames.values()].map((f) => f.x) : [])];
   let tanks = null;
   if (tankPlan) {
     tanks = buildTanks(project, tankPlan, frames, outfit.hq, settings, planking, timbers,
@@ -514,6 +534,38 @@ export function collectParts(project, opts = {}) {
       }
     }
   }
+  // The motor: an outboard on the transom (its notch and well), or an inboard electric.
+  const mp = outfit.hq ? featureParams(project, 'propulsion') : null;
+  if (mp) {
+    const pr = buildPropulsion(mp, { hq: outfit.hq, ply: settings.plankThickness > 0 ? settings.plankThickness : DEFAULT_PLANK,
+                                     tanks: tankPlan?.tanks || [],
+                                     plank: settings.plankThickness > 0 ? settings.plankThickness : DEFAULT_PLANK * (settings.scale || 1) });
+    for (const k of ['sheet', 'stock', 'model', 'findings', 'hardware']) outfit[k].push(...pr[k]);
+    parts.push(...pr.sheet);
+    outfit.machinery = pr.machinery;
+    outfit.propulsion = pr.propulsion;
+    // The notch, marked on the cut transom where it comes off.
+    const tp = parts.find((q) => q.id === 'transom-expanded');
+    const n = pr.propulsion?.notch;
+    if (tp && n && transom?.points?.length) {
+      const byZ = transom.points.slice().sort((a, b) => a.z - b.z);
+      const sAt = (z) => { for (let i = 0; i + 1 < byZ.length; i++) { const a = byZ[i], b = byZ[i + 1];
+        if (z >= a.z && z <= b.z) return a.s + ((z - a.z) / (b.z - a.z || 1)) * (b.s - a.s); } return byZ[byZ.length - 1].s; };
+      const v0 = sAt(n.z), v1 = sAt(n.top) + 0.5, w = n.width / 2;
+      tp.marks.push({ a: { u: -w, v: v0 }, b: { u: w, v: v0 }, label: 'CUT MOTOR NOTCH' },
+                    { a: { u: -w, v: v0 }, b: { u: -w, v: v1 } }, { a: { u: w, v: v0 }, b: { u: w, v: v1 } });
+      tp.note += `; notched ${formatLength(n.top - n.z, 'fie')} for the motor`;
+    }
+  }
+  // Spray rails along the chine, outside.
+  const sr = outfit.hq ? featureParams(project, 'sprayRails') : null;
+  if (sr && planking?.strakes?.length) {
+    const bottom = planking.strakes.find((q) => q.region === 0) || planking.strakes[0];
+    const t = settings.plankThickness > 0 ? settings.plankThickness : 0;
+    const chine = (bottom.landings?.[1] || []).map((q) => ({ x: q.x, y: Math.abs(q.y) + t, z: q.z })).sort((a, b) => a.x - b.x);
+    const rr = buildSprayRails(sr, chine, { aftX: outfit.hq.xMin });
+    for (const k of ['stock', 'model', 'findings']) outfit[k].push(...rr[k]);
+  }
   if (floorPlan && outfit.hq) {
     const bulkheads = (tankPlan?.tanks || []).filter((t) => t.bulkhead && !t.bulkhead.frame)
       .map((t) => ({ x: t.x, station: t.station }));
@@ -522,7 +574,7 @@ export function collectParts(project, opts = {}) {
     parts.push(...fl.sheet);
     outfit.floors = floorPlan;
   }
-  return { parts, planking, sections, transom, setup, planked, outfit, frames };
+  return { parts, planking, sections, transom, setup, planked, outfit, frames, sawn };
 }
 
 /** A mould part, cut to stay in: joggled edge, cut-out and notch lines marked. */

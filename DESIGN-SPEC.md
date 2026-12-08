@@ -541,7 +541,35 @@ existing nest unchanged.
    run at both ends. Clean of build errors at 14–22′. What it reports is
    real: the broad planks twist about ¼–⅓″ in the post's bay, and the keel
    timber sits about ⅝″ into the garboard's V. Frames fitted to the planked
-   shell (rule 6) are still to do.
+   shell (rule 6) are built too: the `sawnFrames` feature (`shellSection`
+   and `sawnFrames` in `js/frames.js`) takes a section of the planked shell
+   at any x from the strakes' landings and lap edges, cuts it like a mould
+   left in (joggles, ring, floor, knee), and the Build tab fits it after the
+   planking and checks it against the planks as cut.
+
+   **Built 2026-12-07: D**, the canoe and the kayak (`canoe()`, `kayak()`
+   in `js/archetypes.js`), on the færing's double-ended lines (`doubleEnder`):
+   two chines a side as landings, lap 0, a `Bottom centreline` so no keel
+   timber is made, a ½″ inner stem and sternpost. The canoe's seats carry a
+   `crew` share (the Float tab's crew centre is those seats weighted); a kayak
+   decked at both ends seats its paddler in the cockpit. Propulsion `paddle`
+   replaces the Coast Guard capacity rule (which excludes canoes and kayaks)
+   with the load at 6″ of freeboard, 3″ decked. Deck beams now find the
+   inwale's real face on a flared side. The strip-built canoe is still to do.
+
+   **Built 2026-12-07: E**, the runabout (`runabout()` in
+   `js/archetypes.js`): a ply V-bottom, 12° deadrise aft deepening forward,
+   the chine meeting the stem low so the forward bottom bay twists only about
+   ¼″, an outer keel as a `structure` curve, spray rails (`sprayRails`), foam
+   tanks. Propulsion is the `propulsion` feature (`js/propulsion.js`): an
+   outboard (transom notch to the shaft, motor board, a self-draining well)
+   or an inboard electric (beds, shaft log, propeller clearance, transom
+   rudder, battery box). Machinery is weighed without the glue-and-paint
+   allowance (`mass.js`). The Float tab's capacity rule follows the motor
+   (183.35 outboard, 183.33 inboard), with the 183.53 horsepower rule,
+   Crouch's planing speed and Gerr's displacement speed and range. The sheer
+   is now cut level: the offset sheer point stays at the sheer's height
+   (`offsetSection`), which a flared transom needed.
 
    Suggested order: **B → A → C → D → E**.
    - B already works.
@@ -557,7 +585,7 @@ existing nest unchanged.
 |---|---|---|
 | 0 | Hydrostatics + Float tab | **built** |
 | 1 | `hullquery.js`, feature registry, stock list, Outfit tab; inwale/outwale, breasthook, quarter knees, thwarts, risers | **built**: a Pooduck with gunwales and seats comes out of the PDF, the nest and the build |
-| 2 | Frames: **moulds left in** with joggles and marked cut-out lines first (**built**); floors and floorboards (**built**); then sawn frames; steam-bent ribs deferred | joggles match the laps by check; cut-out lines on every mould (**done**); floorboards sit on the floors by check (**done**) |
+| 2 | Frames: **moulds left in** with joggles and marked cut-out lines first (**built**); floors and floorboards (**built**); then sawn frames (**built**, fitted to the planked shell); steam-bent ribs deferred | joggles match the laps by check; cut-out lines on every mould (**done**); floorboards sit on the floors by check (**done**) |
 | 3 | Buoyancy tanks / foam; swamped and capsized cases in Float | **built**: swamped with crew: bailable freeboard, near level; capsized: does not sink - both checked in the Float tab |
 | 4 | Weights and centres from every feature; trim and GM | **built**: the Float tab shows the whole boat, trimmed and heeled, not the bare hull |
 | 4½ | **Decks** (4.8): foredeck, side decks, aft deck, beams, carlins, coaming; ports in the tank tops; the first curved plywood, developed and checked like the planks | **built**: the deck lies flat and bends by check, every beam meets the inwales, and the Float tab floods over the coaming (Pooduck: 25° → about 43°) |

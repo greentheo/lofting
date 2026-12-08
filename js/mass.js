@@ -107,6 +107,7 @@ function groupOf(part) {
   if (part.feature === 'deck') return 'deck';
   if (part.feature === 'rowing') return 'sheer';
   if (part.feature === 'rig') return 'rig';
+  if (part.feature === 'propulsion' || part.feature === 'sprayRails') return 'motor';
   return 'sheer';                                          // gunwales, breasthook, quarter knees
 }
 
@@ -120,6 +121,8 @@ export const GROUPS = {
   tanks: 'buoyancy tanks',
   deck: 'deck, beams, carlins and coaming',
   rig: 'mast, spars, step and partner',
+  motor: 'motor well, beds, battery box, spray rails',
+  machinery: 'motor, batteries and fuel',
 };
 
 /**
@@ -181,11 +184,22 @@ export function boatMass(model, opts = {}) {
     const mine = items.filter((q) => q.group === key);
     return mine.length ? { key, what: GROUPS[key], ...centreOf(mine) } : null;
   }).filter(Boolean);
-  const bare = centreOf(items);
+  const wood = centreOf(items);
+  // Machinery (a motor, batteries, fuel) weighs what it weighs: no allowance
+  // for glue and paint on it.
+  const machinery = (model.sources?.outfit?.machinery || []).map((m, i) => ({ id: `machinery-${i}`, group: 'machinery',
+                                                                             material: 'machinery', volume: 0, solid: false, ...m }));
+  const mLb = machinery.reduce((a, q) => a + q.lb, 0);
+  if (machinery.length) {
+    items.push(...machinery);
+    groups.push({ key: 'machinery', what: GROUPS.machinery, ...centreOf(machinery) });
+  }
+  const total = wood.lb * (1 + allowance) + mLb;
+  // The allowance is spread like the wood, so it does not move the wood's centre.
+  const cg = machinery.length ? centreOf([{ lb: wood.lb * (1 + allowance), x: wood.x, y: wood.y, z: wood.z }, ...machinery]) : wood;
   return {
     items, groups, allowance,
-    bare: bare.lb, total: bare.lb * (1 + allowance),
-    // The allowance is spread like the wood, so it does not move the centre.
-    cg: { x: bare.x, y: bare.y, z: bare.z },
+    bare: wood.lb + mLb, total, machinery: mLb,
+    cg: { x: cg.x, y: cg.y, z: cg.z },
   };
 }

@@ -253,6 +253,16 @@ export function buildDeck(project, hq, settings, ctx) {
   const layers = Math.max(1, Math.round(p.layers || 1));
   const deckT = layers * ply;
   const inwaleW = ctx.gunwales?.inwale ? ctx.gunwales.inwaleW : 0;
+  // Where a beam's end meets the inwale's inner face, at its top: the inwale
+  // lies square to the side, so on a flared side (a kayak's) its face is
+  // further out than a plank and an inwale's width in from the outside.
+  const inwaleH = ctx.gunwales?.inwaleH ?? 1;
+  const faceY = (x) => {
+    if (!inwaleW) return S.Y(x) - hq.plank;
+    const c = hq.sheerAt(x);
+    const sd = hq.sideAt(x, c.z - Math.min(inwaleH, 1) / 2);
+    return c.y + sd.dz * inwaleW;
+  };
   const { xf, xa } = deckExtent(hq, p, ctx.stations || [], ctx.tanks || []);
   const xMin = hq.xMin + 0.05, xMax = hq.xMax - 0.05;
   const ends = ctx.ends || { aft: hq.xMin + 0.25, fore: hq.xMax - 2 };
@@ -312,7 +322,7 @@ export function buildDeck(project, hq, settings, ctx) {
     return { rise, len: Math.abs(y1 - y0) };
   };
   fullX.sort((a, b) => b.x - a.x).forEach((b, i) => {
-    const Yi = S.Y(b.x) - hq.plank - inwaleW;
+    const Yi = faceY(b.x);
     if (!(Yi > 1)) return;
     const r = beamPart(b, -Yi, Yi, `outfit-deck-beam-${i}`, `Deck beam ${i + 1} (${b.where})`);
     out.stock.push({ name: `Deck beam ${i + 1}`, part: `outfit-deck-beam-${i}`, t: p.beamThick, w: p.beamDepth + r.rise, length: r.len + 1, qty: 1,
@@ -320,7 +330,7 @@ export function buildDeck(project, hq, settings, ctx) {
   });
   let narrow = null;
   halfX.sort((a, b) => b.x - a.x).forEach((b, i) => {
-    const y0 = yc(b.x) + p.carlinW, y1 = S.Y(b.x) - hq.plank - inwaleW;
+    const y0 = yc(b.x) + p.carlinW, y1 = faceY(b.x);
     if (y1 - y0 < 1) { narrow = narrow || b; return; }
     let r;
     for (const s of ['port', 'stbd']) {

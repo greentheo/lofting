@@ -600,6 +600,20 @@ export function offsetSection(points, thickness) {
     z: p.z + sign * normals[i][1] * thickness,
   }));
 
+  // The sheer is cut level: the plank's inside face meets the sheer at the
+  // sheer's height, not a plank thickness up the normal. On a flared side the
+  // normal points up as well as in, and the offset sheer point would stand
+  // t·sin(flare) above the sheer - above a transom's top, a mould's sheer mark.
+  // Slide it back down the offset side line to the sheer's own height.
+  const last = n - 1;
+  if (points[last].z >= Math.max(...points.map((p) => p.z)) - 1e-9) {
+    const a = out[last - 1], b = out[last], z = points[last].z;
+    if (b.z > z + 1e-9 && Math.abs(b.z - a.z) > 1e-9) {
+      const t = (z - a.z) / (b.z - a.z);
+      out[last] = { ...out[last], y: a.y + t * (b.y - a.y), z };
+    }
+  }
+
   // A section that started on the centreline must still end up there. The
   // normal at the keel is tilted by the deadrise, so offsetting carries that
   // point across y=0 - and a mold that crosses the centreline leaves a notch

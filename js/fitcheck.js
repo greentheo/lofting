@@ -694,6 +694,7 @@ function checkOutfit(model, say, fmt, tol) {
 // own section: never closer to the planking than the ring width, and inside
 // the mould.
 function checkFrames(model, say, fmt, tol) {
+  checkSawn(model, say, fmt, tol);
   const fr = model.sources?.frames;
   if (!fr) return;
   for (const f of fr.findings) say({ parts: [], ...f });
@@ -751,6 +752,39 @@ function checkFrames(model, say, fmt, tol) {
         text: `The frame is meant to be ${fmt(ring)} wide inside the planking; at this point the cut-out line `
           + 'comes closer. Saw outside the line here.',
         at: { x: frame.x, y: thin.at.y, z: thin.at.z + (frame.shift || 0) }, parts: [frame.id] });
+    }
+  }
+}
+
+// A sawn frame is shaped from the planking's landing lines cut across at its
+// x. Measured here against the planks as the 3D model lays them - the
+// developed panels on the hull - its outer edge, before the joggles step it
+// in, must lie on them all the way up.
+function checkSawn(model, say, fmt, tol) {
+  const frames = model.parts.filter((p) => p.kind === 'frame' && p.sawn);
+  if (!frames.length) return;
+  const panels = model.parts.filter((p) => p.kind === 'panel' && p.side === 'port' && p.tris);
+  const limit = Math.max(tol, 1 / 16);
+  for (const f of frames) {
+    const F = model.sources?.sawn?.frames.get(String(f.station));
+    if (!F) continue;
+    let worst = { d: 0, at: null };
+    for (const q of F.smooth) {
+      const p = { x: f.x, y: q.y, z: q.z };
+      let best = Infinity;
+      for (const pa of panels) {
+        const xs = pa.target.map((t) => t.x);
+        if (f.x < Math.min(...xs) - 1 || f.x > Math.max(...xs) + 1) continue;
+        for (const [a, b, c] of pa.tris) best = Math.min(best, pointTriangle(p, pa.target[a], pa.target[b], pa.target[c]));
+      }
+      if (best > worst.d && Number.isFinite(best)) worst = { d: best, at: p };
+    }
+    if (worst.d > limit) {
+      say({ check: 'frames', level: worst.d > 0.25 ? 'error' : 'warn', size: worst.d,
+        title: `${f.name} stands ${fmt(worst.d)} off the planking`,
+        text: 'It is shaped from the planking\'s landing lines at its station; here it and the planks as laid '
+          + 'on the hull disagree. Scribe it to the boat.',
+        at: worst.at, parts: [f.id] });
     }
   }
 }

@@ -2208,6 +2208,21 @@ function renderOutfit() {
               else if (t && Number.isFinite(n) && n >= 0) setFeature(type, (f) => { f.params[fld.key] = n; });
               else e.target.value = Number.isFinite(v) ? String(v) : '';
             } });
+        } else if (fld.kind === 'list') {
+          // Lengths along the boat, comma-separated; blank means the default placing.
+          input = el('input', { type: 'text', value: (Array.isArray(v) ? v : []).map((q) => small(q)).join(', '),
+            placeholder: fld.blank || '',
+            onchange: (e) => {
+              const parts = e.target.value.split(/[,;]+/).map((q) => q.trim()).filter(Boolean);
+              const xs = parts.map((q) => parseLength(q));
+              if (xs.every((n) => Number.isFinite(n))) setFeature(type, (f) => { f.params[fld.key] = xs.sort((a, b) => a - b); });
+              else e.target.value = (Array.isArray(v) ? v : []).map((q) => small(q)).join(', ');
+            } });
+        } else if (fld.kind === 'choice') {
+          // One of a few named options (an outboard or an inboard electric).
+          input = el('select', { onchange: (e) => setFeature(type, (f) => { f.params[fld.key] = e.target.value; }) },
+            ...fld.options.map(([val, label]) => el('option', { value: val, text: label })));
+          input.value = v;
         } else if (fld.kind === 'int') {
           input = el('input', { type: 'number', min: fld.min, max: fld.max, value: v,
             onchange: (e) => setFeature(type, (f) => {
@@ -2580,11 +2595,24 @@ function renderFloat() {
 
   const cap = r.capacity;
   const sheerStn = r.sheer ? fromStn0(r.sheer.x) : '';
-  host.append(el('p', { class: 'note', text:
+  if (cap.paddle) {
+    host.append(el('p', { class: 'note', text:
+      `Carries about ${lb(cap.pounds)} (crew and gear) floating level with ${L(cap.margin)} of freeboard left at the `
+      + `sheer ${sheerStn}: the app's own figure. The US Coast Guard capacity-plate rule does not cover canoes and `
+      + `kayaks (33 CFR 183.31), so there is no plate number to quote. ${cap.margin < 6 ? 'Decked at both ends, ' : ''}`
+      + `${cap.margin < 6 ? 'she can take' : 'Keep at least'} ${cap.margin < 6 ? 'less freeboard than an open boat' : `${L(cap.margin)} in open water`}; `
+      + 'what matters as much is the stability below: a paddle craft is narrow, and the crew is most of the weight.' }));
+  } else if (cap.inboard) {
+    host.append(el('p', { class: 'note', text:
+      `Capacity about ${lb(cap.pounds)}: the US Coast Guard capacity-plate rule for an inboard boat (${cap.rule}) is the greater of `
+      + `(displacement − boat − 4 × machinery) / 5 and (displacement − boat) / 7, the displacement floating level with the water at the `
+      + `lowest point it can come aboard (${lb(r.full.displacement)}, the sheer ${sheerStn}), the machinery (motor and batteries) ${lb(cap.machinery)}. `
+      + 'A rule of thumb for loading, quoted as one: it certifies nothing.' }));
+  } else host.append(el('p', { class: 'note', text:
     `Capacity about ${lb(cap.pounds)}: the US Coast Guard capacity-plate rule (${cap.rule}) is `
     + `${cap.fraction === 0.3 ? '3/10' : '1/5'} of what the boat displaces floating level with the water `
     + `at the lowest point it can come aboard (${lb(r.full.displacement)}, the sheer ${sheerStn}), less `
-    + `its own weight. A rule of thumb for loading, quoted as one: it certifies nothing, and sailboats `
+    + `its own weight${cap.machinery > 0 ? `; the motor and fuel (${lb(cap.machinery)}) come out of that, leaving this for people and gear` : ''}. A rule of thumb for loading, quoted as one: it certifies nothing, and sailboats `
     + `are outside that rule anyway.` }));
   const tl = r.trimLoaded;
   if (tl?.sinks || tl?.swamped) {
@@ -2594,6 +2622,40 @@ function renderFloat() {
       `With ${Math.round(r.crew)} lb aboard it floats ${trimText(tl)}, the sheer ${L(tl.freeboard)} out of the water at `
       + `its lowest (${fromStn0(tl.freeboardAt)}). To float dead level the weight would be centred `
       + `${fromStn0(r.loaded.lcb)}.` }));
+  }
+
+  // ── under power ──
+  const pw = r.power;
+  if (pw) {
+    host.append(el('h4', { text: 'Under power' }));
+    const kn = (v) => `${v.toFixed(1)} knots`;
+    const lines = [];
+    if (pw.kind === 'outboard') {
+      lines.push(`${pw.hp} hp pushing ${lb(pw.W)} loaded: ${Math.round(pw.lbPerHp)} lb a horsepower, ${Math.round(pw.perFoot)} lb a foot of her length.`);
+      lines.push(pw.planes === 'planes'
+        ? `She should plane: about ${kn(pw.knots)} flat out by Crouch's rule (150 / √(lb per hp), a rule of thumb for an ordinary runabout), a speed/length of ${pw.sl.toFixed(1)} on her ${pw.lwlFt.toFixed(1)}′ waterline. Planing starts about 2.5.`
+        : pw.planes === 'semi'
+          ? `About ${kn(pw.knots)} by Crouch's rule - a speed/length of ${pw.sl.toFixed(1)}, short of the 2.5 or so where she would plane. More power, or less weight.`
+          : `Not enough power to plane: about ${kn(pw.knots)} by Crouch's rule, a speed/length of ${pw.sl.toFixed(1)}. Planing starts about 2.5.`);
+      const c = pw.cap;
+      if (c) lines.push(`Horsepower: the Coast Guard rule (33 CFR 183.53) gives ${c.hp} hp for a factor of ${c.factor.toFixed(1)}, ${c.how}. `
+        + (pw.hp > c.hp ? `${pw.hp} hp is over it.` : `${pw.hp} hp is inside it.`));
+      lines.push(`Transom ${L(pw.transomIn)} from the bottom; a ${L(pw.shaft)} shaft${pw.transomIn > pw.shaft + 0.5 ? ', so the transom is notched down to it' : ''}.`);
+      if (pw.well) lines.push(pw.well.above > 1
+        ? `The motor well's floor is ${L(pw.well.above)} above the water at the transom, loaded: it drains through its scuppers.`
+        : `The motor well's floor is ${pw.well.above > 0 ? `only ${L(pw.well.above)} above` : `${L(-pw.well.above)} below`} the water at the transom, loaded: it will not drain. Raise the floor, or carry the weight further forward.`);
+    } else {
+      lines.push(`${pw.kw} kW on ${lb(pw.W)} loaded. Flat out about ${kn(Math.min(pw.knotsTop, 2 * pw.hullSpeed))} by Gerr's formula (a speed/length of ${pw.slTop.toFixed(1)}); her hull speed is ${kn(pw.hullSpeed)}, and past it every knot costs a great deal more battery.`);
+      lines.push(`Cruising at ${kn(pw.cruise.knots)} (a speed/length of 1) takes about ${(pw.cruise.kw * 1000).toFixed(0)} W from the battery: ${pw.cruise.hours.toFixed(1)} hours and ${Math.round(pw.cruise.nm)} nautical miles on 80% of ${pw.kwh} kWh. Rules of thumb; a real boat with a real propeller will differ.`);
+      lines.push(`The shaft runs down at ${pw.angle.toFixed(1)}°; the propeller's top is ${L(pw.immersion)} under the water loaded${pw.immersion < pw.prop.D / 4 ? ' - shallow: it will draw air and race' : ''}.`);
+      if (pw.levelX != null && pw.battery) {
+        const xs = r.sections.map((q) => q.x);
+        lines.push(pw.levelX >= Math.min(...xs) && pw.levelX <= Math.max(...xs)
+          ? `The battery (${lb(pw.battery.lb)}) would float her level ${fromStn0(pw.levelX)}.`
+          : `The battery alone cannot float her level: it would have to go ${pw.levelX < Math.min(...xs) ? 'aft of the transom' : 'past the bow'}. Move the crew ${pw.levelX < Math.min(...xs) ? 'aft' : 'forward'} instead.`);
+      }
+    }
+    for (const t of lines) host.append(el('p', { class: 'note', text: t }));
   }
 
   // ── stability ──
